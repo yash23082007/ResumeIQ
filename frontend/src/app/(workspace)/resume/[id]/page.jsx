@@ -589,12 +589,12 @@ export default function ResumeDetail() {
                     <Award className="text-amber-400" size={18} /> Proof-of-Work Verification (Developer Ledger)
                   </h3>
                   <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    {powData ? powData.summary : 'Public cryptographic verification against GitHub and Codeforces APIs.'}
+                    {powData ? powData.summary : 'Public developer handle check against GitHub, Codeforces and LeetCode APIs (handle existence only, not identity ownership).'}
                   </p>
                 </div>
                 {powData && (
-                  <span className={`badge ${powData.hasProofOfWork ? 'badge-success text-emerald-400' : 'badge-warning text-amber-400'}`}>
-                    Trust Score: {powData.trustScore}/100
+                  <span className={`badge ${powData.verifiedCount > 0 ? 'badge-success text-emerald-400' : 'badge-warning text-amber-400'}`}>
+                    {powData.verifiedCount} of {powData.profiles.length} handle(s) found on public APIs
                   </span>
                 )}
               </div>
@@ -609,9 +609,14 @@ export default function ResumeDetail() {
                           <span className="font-bold text-sm text-white">{prof.platform}</span>
                           <span className="text-xs text-[var(--text-muted)]">@{prof.handle}</span>
                         </div>
-                        <div className="text-xs font-semibold text-emerald-400 mt-1.5 flex items-center gap-1">
-                          <Check size={12} /> {prof.badge || 'Verified Profile'}
+                        <div className={`text-xs font-semibold mt-1.5 flex items-center gap-1 ${prof.status === 'verified' ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          <Check size={12} /> {prof.status === 'verified' ? 'Handle found' : 'Unverified'}
                         </div>
+                        {(prof.evidence || prof.reason) && (
+                          <div className="text-[11px] text-[var(--text-secondary)] mt-1">
+                            {prof.evidence || prof.reason}
+                          </div>
+                        )}
                         {prof.publicRepos !== undefined && (
                           <div className="text-[11px] text-[var(--text-secondary)] mt-1">
                             {prof.publicRepos} public repos · {prof.followers || 0} followers

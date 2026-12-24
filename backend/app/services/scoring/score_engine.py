@@ -1,8 +1,10 @@
 """
-ResumeIQ — Composite Scoring Engine (Local ML/DL Pipeline)
-Orchestrates all sub-scorers (ATS, Content Impact, Keywords, Formatting, Readability, Bias)
-into an explainable composite score and natural narrative summary.
-100% offline, zero external API keys.
+ResumeIQ — Composite Scoring Engine (deterministic heuristics only)
+Orchestrates sub-scorers (ATS heuristics, content impact via verb scoring,
+keyword matching, formatting, readability, bias detection) into an explainable
+composite score and narrative summary. This module contains NO machine learning
+and calls NO external API. "AI" feedback text is produced by the external
+provider layer (app/services/external/) and is stored separately as suggestions.
 """
 
 from typing import Dict, Any, Optional
@@ -14,7 +16,6 @@ from ..analysis.verb_scorer import score_all_bullets
 from ..analysis.readability import analyze_readability
 from ..analysis.bias_detector import detect_bias
 from ..analysis.heatmap import build_heatmap
-from ..ml.star_rewriter import suggest_rewrites
 
 WEIGHTS = {
     "content_impact": 0.30,
@@ -102,7 +103,9 @@ def calculate_resume_score(
 ) -> Dict[str, Any]:
     """
     Pure standalone scoring function. Calculates composite score, sub-scores,
-    findings, and STAR rewrites without database side-effects.
+    and findings without database side-effects. Rewrites are NOT generated here:
+    the Improve flow calls the external provider layer and validates every edit
+    against the numeric-claim guard before applying it.
     """
     ats_result = check_ats_compatibility(parsed_json)
     ats_sim_result = simulate_ats(parsed_json)
@@ -130,7 +133,10 @@ def calculate_resume_score(
         b for b in verb_result.get("bullets", [])
         if b.get("verbTier") == "weak" or not b.get("quantified")
     ]
-    rewrites = suggest_rewrites(weak_bullets[:5], raw_text)
+    # Deterministic scoring does not rewrite text. Edits are produced by the
+    # external Improve flow (app/services/external/improve.py) and are grounded
+    # and numeric-guarded before application. Kept empty so no offline "AI".
+    rewrites: list = []
 
     findings = {
         "ats": ats_result,
@@ -141,6 +147,7 @@ def calculate_resume_score(
         "bias": bias_result,
         "formatting": {"score": formatting_score},
         "methodologyVersion": METHODOLOGY_VERSION,
+        "scoringType": "deterministic-heuristics",
         "confidence": compute_analysis_confidence(parsed_json, raw_text, bool(jd_text)),
         "scoreWarnings": (
             ([] if jd_text else ["No target role was provided; role relevance is not included in the composite score."]) +
@@ -230,12 +237,13 @@ def run_full_analysis_sync(
         overall = sum(sub_scores[k] * (w / total_weight) for k, w in active_weights.items())
         overall_score = round(overall * 10) / 10
 
-        # ─── Findings & STAR Rewrites ───────────────────────────
+        # ─── Findings (no local rewrites) ────────────────────────
         weak_bullets = [
             b for b in verb_result.get("bullets", [])
             if b.get("verbTier") == "weak" or not b.get("quantified")
         ]
-        rewrites = suggest_rewrites(weak_bullets[:5], raw_text)
+        # Rewrites are external-only; see app/services/external/improve.py.
+        rewrites: list = []
 
         findings = {
             "ats": ats_result,
@@ -246,6 +254,7 @@ def run_full_analysis_sync(
             "bias": bias_result,
             "formatting": {"score": formatting_score},
             "methodologyVersion": METHODOLOGY_VERSION,
+        "scoringType": "deterministic-heuristics",
             "confidence": compute_analysis_confidence(parsed_json, raw_text, bool(jd_text)),
             "scoreWarnings": (
                 ([] if jd_text else ["No target role was provided; role relevance is not included in the composite score."]) +

@@ -9,8 +9,8 @@ from typing import Optional, List
 
 from ..database import get_db, User, JobDescription, Resume
 from ..middleware.auth import get_current_user
-from ..services.ml.semantic_matcher import semantic_match_score
-from ..services.ml.cover_letter_gen import generate_cover_letter
+from ..services.external.matching import semantic_match_score
+from ..services.external.cover_letter import generate_cover_letter
 
 router = APIRouter(prefix="", tags=["Job Descriptions"])
 

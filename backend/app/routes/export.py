@@ -95,6 +95,98 @@ def export_docx(payload: ExportRequest, user: User = Depends(get_current_user), 
     filename = "resume.docx"
     return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
+def _safe_filename(name: str, ext: str) -> str:
+    base = "".join(c if c.isalnum() or c in " -_" else "" for c in (name or "resume")).strip() or "resume"
+    return f"{base[:60]}.{ext}"
+
+
+def _render_text_pdf(text: str, title: str) -> BytesIO:
+    output = BytesIO()
+    pdf = canvas.Canvas(output, pagesize=LETTER)
+    width, height = LETTER
+    cursor_y = height - 54
+
+    def write_line(line, font="Helvetica", size=10, gap=14):
+        nonlocal cursor_y
+        if cursor_y < 54:
+            pdf.showPage()
+            cursor_y = height - 54
+        pdf.setFont(font, size)
+        pdf.drawString(54, cursor_y, str(line)[:110])
+        cursor_y -= gap
+
+    write_line(title or "Resume", "Helvetica-Bold", 16, 22)
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            cursor_y -= 6
+            continue
+        if stripped.isupper() and len(stripped) < 60:
+            write_line(stripped, "Helvetica-Bold", 11, 18)
+        elif stripped.startswith(("•", "-", "*")):
+            write_line(f"  {stripped}", "Helvetica", 10, 13)
+        else:
+            write_line(stripped, "Helvetica", 10, 13)
+    pdf.save()
+    output.seek(0)
+    return output
+
+
+def _render_text_docx(text: str, title: str) -> BytesIO:
+    document = Document()
+    document.add_heading(title or "Resume", level=0)
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.isupper() and len(stripped) < 60:
+            document.add_heading(stripped, level=2)
+        elif stripped.startswith(("•", "-", "*")):
+            document.add_paragraph(stripped.lstrip("•-* ").strip(), style="List Bullet")
+        else:
+            document.add_paragraph(stripped)
+    output = BytesIO()
+    document.save(output)
+    output.seek(0)
+    return output
+
+
+@router.get("/resumes/{resume_id}/export/{file_format}")
+@router.get("/v1/resumes/{resume_id}/export/{file_format}")
+def export_resume_file(
+    resume_id: str,
+    file_format: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Download a resume's raw text rendered as PDF or DOCX."""
+    file_format = (file_format or "").lower()
+    if file_format not in ("pdf", "docx", "txt"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported export format. Use pdf, docx, or txt.")
+
+    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.userId == user.id).first()
+    if not resume:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+
+    title = resume.label or resume.fileName or "Resume"
+    filename = _safe_filename(title, file_format)
+
+    if file_format == "pdf":
+        output = _render_text_pdf(resume.rawText, title)
+        return StreamingResponse(output, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+    if file_format == "txt":
+        output = BytesIO(resume.rawText.encode("utf-8"))
+        return StreamingResponse(output, media_type="text/plain", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+    output = _render_text_docx(resume.rawText, title)
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.post("/share/resume/{resume_id}", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/share/resume/{resume_id}", status_code=status.HTTP_201_CREATED)
 def create_share_link(

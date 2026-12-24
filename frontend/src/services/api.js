@@ -104,6 +104,12 @@ export const analysisAPI = {
   },
 };
 
+// ─── Improve My Resume ───────────────────────
+export const improveAPI = {
+  suggestions: (id) => api.post(`/resumes/${id}/improve`),
+  apply: (id, edits) => api.post(`/resumes/${id}/improve/apply`, { edits }),
+};
+
 // ─── Job Descriptions ────────────────────────
 export const jobAPI = {
   list: () => api.get('/job-descriptions'),
@@ -124,6 +130,9 @@ export const contactAPI = {
 
 export const exportAPI = {
   pdf: (draftId) => api.post('/export/pdf', { draftId }, { responseType: 'blob' }),
+  docx: (draftId) => api.post('/export/docx', { draftId }, { responseType: 'blob' }),
+  resumeFile: (resumeId, format) =>
+    api.get(`/resumes/${resumeId}/export/${format}`, { responseType: 'blob' }),
   data: () => api.get('/auth/export', { responseType: 'blob' }),
 };
 

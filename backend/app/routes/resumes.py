@@ -20,10 +20,12 @@ from ..middleware.auth import get_current_user
 from ..services.parsing.parser import parse_resume_file
 from ..services.analysis.heatmap import build_heatmap
 from ..services.analysis.ats_checker import simulate_ats
-from ..services.analysis.pow_verifier import verify_proof_of_work
-from ..services.ml.interview_predictor import predict_interview_questions
-from ..services.ml.tailor_engine import generate_tailored_resume
-from ..services.ml.roast_engine import stream_resume_roast
+from ..services.external.pow_verifier import verify_proof_of_work
+from ..services.external.interview import generate_questions
+from ..services.external.matching import semantic_match_score
+from ..services.external.cover_letter import generate_cover_letter
+from ..services.external.roast import generate_roast
+from ..services.external.tailor import generate_tailored_resume
 from ..services.scoring.score_engine import run_analysis_job
 
 router = APIRouter(prefix="", tags=["Resumes"])
@@ -346,7 +348,27 @@ def get_resume_interview_questions(
     if not resume:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
 
-    return predict_interview_questions(resume.rawText, resume.parsedJson)
+    return generate_questions(resume.rawText, None)
+
+@router.post("/resumes/{resume_id}/interview/questions")
+@router.post("/v1/resumes/{resume_id}/interview/questions")
+def create_interview_questions(
+    resume_id: str,
+    payload: AnalyzeRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.userId == user.id).first()
+    if not resume:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+
+    jd_text = None
+    if payload.jobDescriptionId:
+        jd = db.query(JobDescription).filter(JobDescription.id == payload.jobDescriptionId, JobDescription.userId == user.id).first()
+        if jd:
+            jd_text = jd.rawText
+
+    return generate_questions(resume.rawText, jd_text)
 
 @router.post("/resumes/{resume_id}/tailor/{jd_id}")
 @router.post("/v1/resumes/{resume_id}/tailor/{jd_id}")
@@ -367,27 +389,6 @@ def tailor_resume(
 
     return generate_tailored_resume(resume.rawText, jd.rawText, resume.parsedJson)
 
-
-@router.get("/resumes/{resume_id}/roast")
-@router.get("/v1/resumes/{resume_id}/roast")
-async def roast_resume(
-    resume_id: str,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.userId == user.id).first()
-    if not resume:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
-
-    return StreamingResponse(
-        stream_resume_roast(resume.rawText),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no"
-        }
-    )
 
 
 @router.get("/resumes/{resume_id}/proof-of-work")

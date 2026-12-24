@@ -1,6 +1,6 @@
 """
 ResumeIQ — Standalone Developer CLI
-Run enterprise-grade resume scoring, ATS compatibility simulation, and AI roast directly from your terminal or CI/CD pipelines.
+Run enterprise-grade resume scoring, ATS compatibility simulation, and external AI recruiter roast directly from your terminal or CI/CD pipelines.
 
 Usage:
   python -m backend.app.cli resume.pdf
@@ -13,7 +13,6 @@ import os
 import sys
 import argparse
 import json
-import asyncio
 from typing import Dict, Any
 
 # Ensure UTF-8 output on Windows terminals
@@ -26,9 +25,9 @@ if hasattr(sys.stdout, "reconfigure"):
 from .services.parsing.parser import parse_resume_file
 from .services.scoring.score_engine import calculate_resume_score
 from .services.analysis.ats_checker import check_ats_compatibility, simulate_ats
-from .services.ml.star_rewriter import suggest_rewrites
-from .services.ml.roast_engine import stream_resume_roast
-from .services.analysis.pow_verifier import verify_proof_of_work
+from .services.external.pow_verifier import verify_proof_of_work
+from .services.external.roast import generate_roast
+from .services.external.provider import ProviderUnavailableError
 
 # ANSI Colors
 CYAN = "\033[96m"
@@ -43,12 +42,12 @@ RESET = "\033[0m"
 def print_banner():
     banner = f"""
 {CYAN}{BOLD}======================================================================
-  ____                                _____ ____  
- |  _ \\ ___  ___ _   _ _ __ ___   ___|_   _/ __ \\ 
+  ____                                _____ ____
+ |  _ \\ ___  ___ _   _ _ __ ___   ___|_   _/ __ \\
  | |_) / _ \\/ __| | | | '_ ` _ \\ / _ \\ | || |  | |
  |  _ <  __/\\__ \\ |_| | | | | | |  __/ | || |__| |
  |_| \\_\\___||___/\\__,_|_| |_| |_|\\___| |_| \\___\\_\\
-  Autonomous Resume Diagnostics & ATS Simulation Engine (CLI)
+  ResumeIQ Diagnostics & ATS Simulation Engine (CLI)
 ======================================================================{RESET}
 """
     print(banner)
@@ -67,7 +66,7 @@ def format_score_badge(score: float) -> str:
 def run_cli():
     parser = argparse.ArgumentParser(
         prog="resumeiq",
-        description="ResumeIQ CLI: Diagnostic resume auditing, ATS validation, and STAR rewrites in your terminal."
+        description="ResumeIQ CLI: Diagnostic resume auditing, ATS validation, and external AI roast in your terminal."
     )
     parser.add_argument("file", help="Path to resume file (.pdf, .docx, or .txt)")
     parser.add_argument("--jd", help="Path to target Job Description (.txt) for role-matching", default=None)
@@ -145,43 +144,34 @@ def run_cli():
         for issue in engine.get("issues", []):
             print(f"       {YELLOW}↳ {issue}{RESET}")
 
-    # STAR Rewrites
-    rewrites = score_data.get("findings", {}).get("rewrites", [])
-    if rewrites:
-        print(f"\n{BOLD}Top STAR Rewrite Opportunities ({len(rewrites)} identified):{RESET}")
-        for idx, rw in enumerate(rewrites[:3], start=1):
-            orig = rw.get('original', '')
-            proposed = rw.get('proposedText') or rw.get('rewritten') or rw.get('improved') or ''
-            print(f"  {idx}. {RED}{orig}{RESET}")
-            if proposed:
-                print(f"     {GREEN}→ {proposed}{RESET}")
-            if rw.get('explanation'):
-                print(f"     {CYAN}💡 {rw.get('explanation')}{RESET}")
-
     if pow_data:
         print(f"\n{BOLD}Proof-of-Work Verification:{RESET}")
-        print(f"  Trust Score: {pow_data['trustScore']}/100 ({pow_data['summary']})")
+        print(f"  {pow_data['summary']}")
         for prof in pow_data.get("profiles", []):
-            badge = prof.get("badge") or "Linked"
-            print(f"  • [{prof['platform']}] @{prof['handle']} → {GREEN}{badge}{RESET} ({prof.get('url')})")
+            status_str = f"{GREEN}HTTP-verified{RESET}" if prof.get("status") == "verified" else f"{RED}Unverified{RESET}"
+            ev = f" ({prof['evidence']})" if prof.get("evidence") else ""
+            rs = f" — {prof['reason']}" if prof.get("reason") else ""
+            print(f"  • [{prof['platform']}] @{prof['handle']} → {status_str}{ev}{rs}")
 
     # Roast option
     if args.roast:
         print(f"\n{MAGENTA}{BOLD}==================== AI RECRUITER ROAST ===================={RESET}")
-        async def _do_roast():
-            async for chunk in stream_resume_roast(raw_text):
-                if chunk.startswith("data: "):
-                    raw_data = chunk[6:].strip()
-                    if raw_data == "[DONE]":
-                        break
-                    try:
-                        obj = json.loads(raw_data)
-                        sys.stdout.write(obj.get("chunk", ""))
-                        sys.stdout.flush()
-                    except Exception:
-                        pass
-        asyncio.run(_do_roast())
-        print(f"\n{MAGENTA}{BOLD}============================================================{RESET}\n")
+        try:
+            roast_res = generate_roast(raw_text)
+            items = roast_res.get("items", [])
+            print(f"Provider: {roast_res.get('provider')} ({roast_res.get('model')}) | Items: {len(items)}\n")
+            for idx, item in enumerate(items, start=1):
+                sev = item.get("severity", "medium").upper()
+                print(f"  {idx}. [{sev}] {BOLD}{item.get('title')}{RESET}")
+                print(f"     Quote: \"{item.get('resume_quote')}\"")
+                print(f"     Critique: {item.get('critique')}")
+                print(f"     Why it hurts: {item.get('why_it_hurts')}")
+                print(f"     Fix: {item.get('suggested_fix')}\n")
+        except ProviderUnavailableError as err:
+            print(f"{RED}AI Roast unavailable: {err}{RESET}")
+        except Exception as exc:
+            print(f"{RED}Error generating roast: {exc}{RESET}")
+        print(f"{MAGENTA}{BOLD}============================================================{RESET}\n")
 
     print("-" * 70)
     if args.fail_under > 0:

@@ -1,71 +1,137 @@
 """
-ResumeIQ — Tailoring Pipeline Route (Local ML/DL Only)
+ResumeIQ — Tailoring routes (external LLM only)
+
+POST /tailor           -> full tailored application package
+POST /v1/tailor        -> alias
+
+Body: { resume_text: str, jd_text: str }
+
+Returns the shape expected by TailorResults.jsx:
+  tailored_resume {summary, keywordsToAdd (camelCase),
+                   suggestions[{section, original, suggested, rationale}]}
+  cover_letter
+  ats_score
+  ats_feedback
+  interview_questions[{question, context, suggested_approach}]
+Plus provider/model/latency/cached telemetry.
+
+Every intelligent call goes to provider.chat_completion. On total provider
+failure the route returns HTTP 503 with Retry-After: 30 — no local or
+hardcoded fallback.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from __future__ import annotations
+
 import logging
+from typing import Any, Dict, List, Optional
 
-from ..middleware.auth import get_current_user_optional
+from fastapi import APIRouter, HTTPException, status
+from pydantic import BaseModel, Field
+
+from ..services.external.cover_letter import generate_cover_letter
+from ..services.external.provider import ProviderUnavailableError, chat_completion
+from ..services.external.tailor import generate_tailored_resume
+from ..services.external.interview import generate_questions
+from ..services.external.matching import semantic_match_score
+from ..services.analysis.ats_checker import check_ats_compatibility
 from ..services.parsing.section_extractor import extract_sections
-from ..services.ml.tailor_engine import generate_tailored_resume
-from ..services.ml.cover_letter_gen import generate_cover_letter
-from ..services.ml.interview_predictor import predict_interview_questions
-from ..services.ml.semantic_matcher import semantic_match_score
-from ..services.ml.groq_client import generate_tailoring_advice
 
-router = APIRouter(prefix="", tags=["Tailoring"])
+logger = logging.getLogger("resumeiq.routes.tailor")
+
+router = APIRouter(prefix="", tags=["Tailor"])
+
 
 class TailorRequest(BaseModel):
-    resume_text: str
-    jd_text: str
+    resume_text: str = Field(..., min_length=1)
+    jd_text: str = Field(..., min_length=1)
 
-@router.post("/tailor")
-@router.post("/v1/tailor")
-def tailor_resume(
-    payload: TailorRequest,
-    user = Depends(get_current_user_optional)
-):
-    if not payload.resume_text or not payload.jd_text:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Both resume_text and jd_text are required."
-        )
+
+def _build_parsed(resume_text: str) -> Dict[str, Any]:
+    sections = extract_sections(resume_text) or {}
+    return {
+        "sections": sections,
+        "layout": {
+            "hasMultiColumnTables": False,
+            "hasImages": False,
+            "pageCount": 1,
+            "hasGhostText": False,
+            "contactInHeaderFooter": False,
+        },
+        "wordCount": len(resume_text.split()),
+    }
+
+
+def _suggestion_item(edit: Dict[str, Any]) -> Dict[str, str]:
+    return {
+        "section": str(edit.get("section") or "General"),
+        "original": str(edit.get("original_text") or edit.get("original") or ""),
+        "suggested": str(edit.get("suggested_text") or edit.get("suggested") or ""),
+        "rationale": str(edit.get("reason") or edit.get("rationale") or ""),
+    }
+
+
+@router.post("/tailor", status_code=status.HTTP_200_OK)
+@router.post("/v1/tailor", status_code=status.HTTP_200_OK)
+def tailor_resume(payload: TailorRequest):
+    resume_text = (payload.resume_text or "").strip()
+    jd_text = (payload.jd_text or "").strip()
+    if not resume_text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Resume text is empty.")
+    if not jd_text:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Job description text is empty.")
 
     try:
-        resume_text = payload.resume_text.strip()
-        jd_text = payload.jd_text.strip()
-
-        # Parse sections
-        sections = extract_sections(resume_text)
-        parsed_json = {"sections": sections}
-
-        # Run local ML pipelines
-        tailor_result = generate_tailored_resume(resume_text, jd_text, parsed_json)
-        cover_letter_result = generate_cover_letter(resume_text, jd_text, parsed_json)
-        questions_result = predict_interview_questions(resume_text, parsed_json)
-        match_result = semantic_match_score(resume_text, jd_text)
-        groq_result = generate_tailoring_advice(resume_text, jd_text)
-
-        # Aggregate results
-        return {
-            "tailored_resume": tailor_result,
-            "cover_letter": cover_letter_result.get("text", ""),
-            "ats_score": match_result.get("score", 0),
-            "ats_feedback": "\n".join(match_result.get("insights", [])),
-            "ai_advice": groq_result.get("text", ""),
-            "ai_provider": groq_result.get("provider", "local"),
-            "interview_questions": [
-                {
-                    "question": q,
-                    "context": "Identified from your existing skills and experience gaps.",
-                    "suggested_approach": "Use the STAR method to structure your answer."
-                } for q in questions_result.get("questions", [])
-            ]
-        }
-    except Exception as e:
-        logging.error(f"Tailoring pipeline failed: {e}")
+        tailored = generate_tailored_resume(resume_text, jd_text)
+    except ProviderUnavailableError as exc:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to run the tailoring pipeline."
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+            headers={"Retry-After": "30"},
         )
+
+    parsed = _build_parsed(resume_text)
+
+    # Cover letter — no silent fallback; provider failure propagates to 503.
+    cover = generate_cover_letter(resume_text, jd_text, parsed)
+    cover_letter = str(cover.get("cover_letter") or "").strip()
+
+    # ATS score + feedback from deterministic checker.
+    ats_result = check_ats_compatibility(parsed)
+    ats_score = int(ats_result.get("score", 0))
+    issues = ats_result.get("issues", []) or []
+    if issues:
+        ats_feedback = " ".join(str(it.get("message", "")) for it in issues if str(it.get("message", "")).strip())
+    else:
+        ats_feedback = "No structural ATS issues detected."
+
+    # Matching summary as supplementary feedback (deterministic + external LLM).
+    match = semantic_match_score(resume_text, jd_text, parsed)
+    if match.get("summary"):
+        ats_feedback = (ats_feedback + " " + str(match["summary"])).strip()
+
+    # Interview questions — no silent fallback.
+    questions = generate_questions(resume_text, jd_text)
+    interview_questions: List[Dict[str, str]] = []
+    for q in questions.get("questions", []):
+        competency = str(q.get("competency") or "General")
+        interview_questions.append({
+            "question": str(q.get("question") or ""),
+            "context": f"Assesses {competency.lower()} based on your resume and the target role.",
+            "suggested_approach": "Draw on a specific example from your stated experience and tie it to the job description.",
+        })
+
+    return {
+        "tailored_resume": {
+            "summary": str(tailored.get("summary") or ""),
+            "keywordsToAdd": [str(k) for k in (tailored.get("keywords_to_add") or [])],
+            "suggestions": [_suggestion_item(s) for s in (tailored.get("suggestions") or [])],
+        },
+        "cover_letter": cover_letter,
+        "ats_score": ats_score,
+        "ats_feedback": ats_feedback,
+        "interview_questions": interview_questions,
+        "provider": tailored.get("provider"),
+        "model": tailored.get("model"),
+        "latencyMs": tailored.get("latency_ms"),
+        "cached": tailored.get("cached"),
+    }

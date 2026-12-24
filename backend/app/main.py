@@ -1,6 +1,12 @@
 """
 ResumeIQ — FastAPI Application Entry Point
-High-Performance Python Backend with Local Machine Learning (ML/DL) & Zero External AI Keys.
+
+Zero machine learning: every intelligent feature calls an EXTERNAL OpenAI-
+compatible Chat Completions API (Groq free tier primary, OpenRouter :free
+fallback, optional BYOK). Deterministic code handles parsing, scoring
+heuristics, readability, ATS heuristics, and proof-of-work HTTP checks only.
+If every provider fails, routes return HTTP 503 — there is no local or
+hardcoded response fallback.
 """
 
 from contextlib import asynccontextmanager
@@ -11,6 +17,7 @@ import os
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from typing import Any, Dict
 
 from .config import settings
 from .database import init_db, SessionLocal
@@ -23,21 +30,22 @@ from .routes.export import router as export_router
 from .routes.public import router as public_router
 from .routes.contact import router as contact_router
 from .routes.tailor import router as tailor_router
+from .routes.improve import router as improve_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Initialize Database Tables
+    # Startup: validate runtime configuration. Schema is owned by Alembic
+    # migrations; there is no create_all() or ad-hoc ALTER in request paths.
     settings.validate_runtime()
-    init_db()
     print("[OK] ResumeIQ FastAPI Backend Initialized")
-    print(f"[OK] Local ML/DL & NLP Engines Ready (Groq: {'configured' if settings.GROQ_API_KEY else 'fallback'})")
+    print("[OK] External provider layer: Groq (primary) -> OpenRouter :free -> BYOK")
     print(f"[OK] Upload Directory: {settings.UPLOAD_DIR}")
     yield
     # Shutdown
 
 app = FastAPI(
     title="ResumeIQ API",
-    description="ResumeIQ Semantic Resume Analyzer — High-Performance Python & Local ML/DL Engine",
+    description="ResumeIQ — external-LLM resume analysis (zero ML). All intelligence calls free-tier external APIs.",
     version="2026.08.1",
     lifespan=lifespan,
     docs_url=None if settings.is_prod else "/docs",
@@ -99,6 +107,30 @@ async def global_exception_handler(request: Request, exc: Exception):
         }
     )
 
+def _provider_status() -> Dict[str, Any]:
+    """Report which external providers have keys configured (never the keys)."""
+    from .services.external.provider import PROVIDER_GROQ, PROVIDER_OPENROUTER
+
+    return {
+        "groq": {
+            "configured": bool(os.getenv("GROQ_API_KEY")),
+            "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+            "tier": "free",
+        },
+        "openrouter": {
+            "configured": bool(os.getenv("OPENROUTER_API_KEY")),
+            "model": os.getenv("OPENROUTER_MODEL", "openrouter/free"),
+            "tier": "free",
+        },
+        "byok": {
+            "available": True,
+            "note": "User supplies their own free API key per request; never sent to the browser.",
+        },
+        "primary": os.getenv("LLM_PROVIDER", "groq"),
+        "fallback": "openrouter",
+    }
+
+
 # ─── Include API Routers ────────────────────────────────────────────────
 app.include_router(auth_router, prefix="/api")
 app.include_router(resumes_router, prefix="/api")
@@ -109,6 +141,9 @@ app.include_router(export_router, prefix="/api")
 app.include_router(public_router, prefix="/api")
 app.include_router(contact_router, prefix="/api")
 app.include_router(tailor_router, prefix="/api")
+app.include_router(improve_router, prefix="/api")
+from .routes.roast import router as roast_router
+app.include_router(roast_router, prefix="/api")
 
 # ─── System Health & Methodology Endpoints ──────────────────────────────
 @app.get("/api/health/live")
@@ -118,8 +153,8 @@ def health_live():
         "status": "live",
         "service": "resumeiq-python",
         "environment": settings.APP_ENV,
-        "engine": "local-ml-dl",
-        "groq_configured": bool(settings.GROQ_API_KEY)
+        "engine": "external-llm",
+        "providers": _provider_status(),
     }
 
 @app.get("/api/health/ready")
@@ -154,13 +189,9 @@ def health_ready():
             "connected": True
         },
         "ml": {
-            "mode": "groq_with_local_fallback" if settings.GROQ_API_KEY else "local_standalone",
-            "tfidf_vectorizer": "ready",
-            "star_rewriter": "ready",
-            "interview_predictor": "ready",
-            "cover_letter_gen": "ready",
-            "external_api_keys_required": False,
-            "groq_configured": bool(settings.GROQ_API_KEY)
+            "mode": "external-llm-only",
+            "local_ml_used": False,
+            "providers": _provider_status(),
         }
     }
 
