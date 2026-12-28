@@ -1,13 +1,13 @@
-'use client';
-import Link from 'next/link';
-import { ArrowRight, FileText, LockKeyhole, Trash2 } from 'lucide-react';
-
-const rules = [
-  ['Uploads are private', 'Documents are used to create your review and are not published or shared with other candidates.'],
-  ['External writing assistance is optional', 'When enabled, only the smallest useful context is sent to the provider you configure.'],
-  ['You control deletion', 'Delete a resume, its analysis, or your workspace when you are done. Derived results should not outlive the source without a clear reason.'],
-];
-
-export default function PrivacyPage() {
-  return <div className="info-page"><div className="info-hero"><span className="section-label">Privacy</span><h1>Your career history is not product decoration.</h1><p>ResumeIQ treats resumes, job searches, and contact details as sensitive working documents. The interface should make data handling understandable before you upload anything.</p></div><section className="privacy-list">{rules.map(([title, text], index) => <article key={title}><span className="privacy-number">0{index + 1}</span><div><h2>{title}</h2><p>{text}</p></div></article>)}</section><section className="privacy-boundary"><LockKeyhole size={20} /><div><h2>What we do not promise</h2><p>ResumeIQ cannot guarantee hiring outcomes, official ATS behavior, or that an external AI provider retains nothing. Provider, model, and retention settings belong in your deployment configuration and should be disclosed at the point of use.</p></div></section><div className="privacy-links"><Link href="/contact" className="text-action"><FileText size={15} /> Ask a privacy question <ArrowRight size={14} /></Link><Link href="/auth" className="btn btn-primary">Open workspace <ArrowRight size={15} /></Link></div><div className="privacy-delete"><Trash2 size={15} /><span>Account deletion and data export belong in workspace settings.</span></div></div>;
+import {Brand} from '@/components/DeskArt';
+export default function Privacy(){
+  return <div className="desk"><main className="reading">
+    <Brand/><h1>Privacy and data use</h1>
+    <p>Do not upload confidential data. Uploading sends a file to the ResumeIQ server for text extraction. Your account stores the extracted text, parsed sections, file name and saved revisions.</p>
+    <h2>External feedback</h2>
+    <p>When you request feedback, the server sends resume text to Groq. If Groq is unavailable or rate-limited, the request may fall back to Google Gemini (AI Studio) and then OpenRouter and the free model host it selects. Interview and job tools can also send your job description, question, competency and answer. These services have their own retention policies.</p>
+    <p>A personal Groq key stays in page memory until reload or sign-out and is transmitted to the API for status and feedback. It disables fallback. The server can cache provider responses in memory for 15 minutes by default.</p>
+    <h2>Sharing and removal</h2>
+    <p>Anyone with a valid review link can read the full text of that version. Revoke the link or delete the version to remove access. Optional public profile checks send handles to GitHub, Codeforces and LeetCode.</p>
+    <p>Delete individual versions in My resumes. Account deletion removes saved records and development files. Downloads, backups and third-party records may remain.</p>
+  </main></div>
 }

@@ -20,7 +20,6 @@ failure the route returns HTTP 503 with Retry-After: 30 — no local or
 hardcoded fallback.
 """
 
-from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional
@@ -32,11 +31,14 @@ from ..services.external.cover_letter import generate_cover_letter
 from ..services.external.provider import ProviderUnavailableError, chat_completion
 from ..services.external.tailor import generate_tailored_resume
 from ..services.external.interview import generate_questions
-from ..services.external.matching import semantic_match_score
+from ..services.external.matching import role_match_score
 from ..services.analysis.ats_checker import check_ats_compatibility
 from ..services.parsing.section_extractor import extract_sections
 
 logger = logging.getLogger("resumeiq.routes.tailor")
+
+from ..limiter import limiter
+from fastapi import Request, Response
 
 router = APIRouter(prefix="", tags=["Tailor"])
 
@@ -70,9 +72,9 @@ def _suggestion_item(edit: Dict[str, Any]) -> Dict[str, str]:
     }
 
 
-@router.post("/tailor", status_code=status.HTTP_200_OK)
 @router.post("/v1/tailor", status_code=status.HTTP_200_OK)
-def tailor_resume(payload: TailorRequest):
+@limiter.limit("10/minute")
+def tailor_resume(request: Request, response: Response, payload: TailorRequest):
     resume_text = (payload.resume_text or "").strip()
     jd_text = (payload.jd_text or "").strip()
     if not resume_text:
@@ -92,7 +94,14 @@ def tailor_resume(payload: TailorRequest):
     parsed = _build_parsed(resume_text)
 
     # Cover letter — no silent fallback; provider failure propagates to 503.
-    cover = generate_cover_letter(resume_text, jd_text, parsed)
+    try:
+        cover = generate_cover_letter(resume_text, jd_text, parsed)
+    except ProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+            headers={"Retry-After": "30"},
+        )
     cover_letter = str(cover.get("cover_letter") or "").strip()
 
     # ATS score + feedback from deterministic checker.
@@ -105,12 +114,26 @@ def tailor_resume(payload: TailorRequest):
         ats_feedback = "No structural ATS issues detected."
 
     # Matching summary as supplementary feedback (deterministic + external LLM).
-    match = semantic_match_score(resume_text, jd_text, parsed)
+    try:
+        match = role_match_score(resume_text, jd_text)
+    except ProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+            headers={"Retry-After": "30"},
+        )
     if match.get("summary"):
         ats_feedback = (ats_feedback + " " + str(match["summary"])).strip()
 
     # Interview questions — no silent fallback.
-    questions = generate_questions(resume_text, jd_text)
+    try:
+        questions = generate_questions(resume_text, jd_text)
+    except ProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+            headers={"Retry-After": "30"},
+        )
     interview_questions: List[Dict[str, str]] = []
     for q in questions.get("questions", []):
         competency = str(q.get("competency") or "General")

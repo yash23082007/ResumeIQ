@@ -16,13 +16,26 @@ build/
 */dist/
 */build/
 
-# Local databases, data stores & logs
+# Python
+__pycache__/
+*/__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Test & coverage output
+coverage/
+.coverage
+htmlcov/
+
+# Data, uploads & logs
 data_store.json
 */data_store.json
 *.db
+*.sqlite
+*.sqlite3
 */data_store.db
-__pycache__/
-*/__pycache__/
 uploads/
 */uploads/
 *.log
@@ -41,3 +54,11 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Vercel
+.vercel/
+
+playwright-report/
+test-results/
+.audit/
+*.tsbuildinfo

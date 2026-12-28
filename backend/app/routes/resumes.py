@@ -16,26 +16,31 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db, User, Resume, JobDescription, Analysis
-from ..middleware.auth import get_current_user
-from ..services.parsing.parser import parse_resume_file
+from ..middleware.auth import get_current_user, get_current_user_optional
+from ..services.parsing.parser import parse_resume_bytes
+from ..services.storage import save_version, store
+from starlette.concurrency import run_in_threadpool
+from pydantic import Field
 from ..services.analysis.heatmap import build_heatmap
 from ..services.analysis.ats_checker import simulate_ats
 from ..services.external.pow_verifier import verify_proof_of_work
-from ..services.external.interview import generate_questions
-from ..services.external.matching import semantic_match_score
+from ..services.external.interview import generate_questions, generate_feedback
+from ..services.external.matching import role_match_score
 from ..services.external.cover_letter import generate_cover_letter
-from ..services.external.roast import generate_roast
 from ..services.external.tailor import generate_tailored_resume
 from ..services.scoring.score_engine import run_analysis_job
+
+from ..limiter import limiter
+from fastapi import Request, Response
 
 router = APIRouter(prefix="", tags=["Resumes"])
 
 class AnalyzeRequest(BaseModel):
     jobDescriptionId: Optional[str] = None
 
-@router.post("/resumes", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/resumes", status_code=status.HTTP_201_CREATED)
-async def upload_resume(
+@limiter.limit("10/minute")
+async def upload_resume(request: Request, response: Response,
     file: UploadFile = File(...),
     label: Optional[str] = Form(None),
     parentResumeId: Optional[str] = Form(None),
@@ -55,71 +60,36 @@ async def upload_resume(
             detail=f"Unsupported file type: {ext}. Only PDF, DOCX, and TXT are supported."
         )
 
-    # Save file to disk
-    stored_filename = f"{uuid.uuid4()}{ext}"
-    saved_path = os.path.join(settings.UPLOAD_DIR, stored_filename)
-
-    content = await file.read()
-    if len(content) > 10 * 1024 * 1024:  # 10MB limit
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail="File size exceeds maximum allowable limit (10MB)."
-        )
-
-    with open(saved_path, "wb") as f:
-        f.write(content)
-
-    # Parse file
-    try:
-        parsed = parse_resume_file(saved_path, file.filename)
-    except Exception as parse_err:
-        if os.path.exists(saved_path):
-            os.remove(saved_path)
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(parse_err) or "Failed to parse resume document."
-        )
-
-    version_group_id = str(uuid.uuid4())
-    version = 1
-
+    parent = None
     if parentResumeId:
-        parent = db.query(Resume).filter(Resume.id == parentResumeId, Resume.userId == user.id).first()
-        if parent:
-            version_group_id = parent.versionGroupId or parent.id
-            version_count = db.query(Resume).filter(
-                Resume.userId == user.id,
-                Resume.versionGroupId == version_group_id
-            ).count()
-            version = version_count + 1
+        parent = db.query(Resume).filter_by(id=parentResumeId, userId=user.id).first()
+        if not parent:
+            raise HTTPException(404, "Resume not found.")
+    content = bytearray()
+    while chunk := await file.read(65536):
+        if len(content) + len(chunk) > 10 * 1024**2:
+            raise HTTPException(413, "File exceeds 10 MB.")
+        content.extend(chunk)
+    try:
+        parsed = await run_in_threadpool(parse_resume_bytes, bytes(content), file.filename)
+    except Exception:
+        raise HTTPException(400, "Upload a valid PDF, DOCX or UTF-8 text resume with readable text.")
+    return save_version(db, user, parsed["rawText"], parent, file.filename, label, parsed["structured"])
 
-    resume = Resume(
-        userId=user.id,
-        fileName=file.filename,
-        filePath=stored_filename,
-        rawText=parsed["rawText"],
-        parsedJson=parsed["structured"],
-        version=version,
-        versionGroupId=version_group_id,
-        label=label,
-    )
-    db.add(resume)
-    db.commit()
-    db.refresh(resume)
 
-    sections_found = list((parsed["structured"].get("sections") or {}).keys())
+class Correction(BaseModel):
+    rawText: str = Field(min_length=1, max_length=12000)
 
-    return {
-        "id": resume.id,
-        "fileName": resume.fileName,
-        "version": resume.version,
-        "versionGroupId": resume.versionGroupId,
-        "label": resume.label,
-        "sections": sections_found,
-        "createdAt": resume.createdAt.isoformat() if resume.createdAt else None,
-    }
 
-@router.get("/resumes")
+@router.post("/v1/resumes/{resume_id}/corrections", status_code=201)
+def correct(resume_id: str, payload: Correction, user: User = Depends(get_current_user),
+            db: Session = Depends(get_db)):
+    parent = db.query(Resume).filter_by(id=resume_id, userId=user.id).first()
+    if not parent:
+        raise HTTPException(404, "Resume not found.")
+    return save_version(db, user, payload.rawText, parent)
+
+
 @router.get("/v1/resumes")
 def list_resumes(
     user: User = Depends(get_current_user),
@@ -166,7 +136,6 @@ def list_resumes(
 
     return results
 
-@router.get("/resumes/{resume_id}")
 @router.get("/v1/resumes/{resume_id}")
 def get_resume(
     resume_id: str,
@@ -187,7 +156,6 @@ def get_resume(
     return {
         "id": resume.id,
         "fileName": resume.fileName,
-        "filePath": resume.filePath,
         "rawText": resume.rawText,
         "parsedJson": resume.parsedJson,
         "version": resume.version,
@@ -207,7 +175,6 @@ def get_resume(
         ]
     }
 
-@router.delete("/resumes/{resume_id}")
 @router.delete("/v1/resumes/{resume_id}")
 def delete_resume(
     resume_id: str,
@@ -218,20 +185,12 @@ def delete_resume(
     if not resume:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
 
-    # Remove physical file if present
-    file_full_path = os.path.join(settings.UPLOAD_DIR, resume.filePath)
-    if os.path.exists(file_full_path):
-        try:
-            os.remove(file_full_path)
-        except Exception:
-            pass
-
+    store().delete(resume.filePath)
     db.delete(resume)
     db.commit()
 
     return {"message": "Resume deleted successfully", "id": resume_id}
 
-@router.get("/resumes/{resume_id}/versions")
 @router.get("/v1/resumes/{resume_id}/versions")
 def get_resume_versions(
     resume_id: str,
@@ -271,7 +230,6 @@ def get_resume_versions(
 
     return results
 
-@router.post("/resumes/{resume_id}/analyze", status_code=status.HTTP_202_ACCEPTED)
 @router.post("/v1/resumes/{resume_id}/analyze", status_code=status.HTTP_202_ACCEPTED)
 def analyze_resume(
     resume_id: str,
@@ -308,10 +266,9 @@ def analyze_resume(
     return {
         "analysisId": analysis.id,
         "status": "queued",
-        "message": "Analysis initiated. Poll GET /api/analyses/{id} for results.",
+        "message": "Analysis initiated. Poll GET /api/v1/analyses/{id} for results.",
     }
 
-@router.get("/resumes/{resume_id}/heatmap")
 @router.get("/v1/resumes/{resume_id}/heatmap")
 def get_resume_heatmap(
     resume_id: str,
@@ -324,7 +281,6 @@ def get_resume_heatmap(
 
     return build_heatmap(resume.parsedJson)
 
-@router.get("/resumes/{resume_id}/ats-simulation")
 @router.get("/v1/resumes/{resume_id}/ats-simulation")
 def get_resume_ats_simulation(
     resume_id: str,
@@ -337,42 +293,49 @@ def get_resume_ats_simulation(
 
     return simulate_ats(resume.parsedJson)
 
-@router.get("/resumes/{resume_id}/interview-questions")
-@router.get("/v1/resumes/{resume_id}/interview-questions")
-def get_resume_interview_questions(
-    resume_id: str,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.userId == user.id).first()
-    if not resume:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
+class QuestionsRequest(AnalyzeRequest):
+    jobDescription: str = Field("", max_length=6000)
+    persona: str = Field("", max_length=40)
 
-    return generate_questions(resume.rawText, None)
 
-@router.post("/resumes/{resume_id}/interview/questions")
 @router.post("/v1/resumes/{resume_id}/interview/questions")
-def create_interview_questions(
-    resume_id: str,
-    payload: AnalyzeRequest,
-    user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    resume = db.query(Resume).filter(Resume.id == resume_id, Resume.userId == user.id).first()
+@limiter.limit("10/minute")
+def create_interview_questions(request: Request, response: Response, resume_id: str, payload: QuestionsRequest,
+                               user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    resume = db.query(Resume).filter_by(id=resume_id, userId=user.id).first()
     if not resume:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
-
-    jd_text = None
+        raise HTTPException(404, "Resume not found.")
+    job = payload.jobDescription
     if payload.jobDescriptionId:
-        jd = db.query(JobDescription).filter(JobDescription.id == payload.jobDescriptionId, JobDescription.userId == user.id).first()
-        if jd:
-            jd_text = jd.rawText
+        jd = db.query(JobDescription).filter_by(id=payload.jobDescriptionId, userId=user.id).first()
+        if not jd:
+            raise HTTPException(404, "Job description not found.")
+        job = jd.rawText
+    persona = payload.persona if payload.persona in ("staff", "manager", "recruiter") else None
+    return generate_questions(resume.rawText, job, persona)
 
-    return generate_questions(resume.rawText, jd_text)
 
-@router.post("/resumes/{resume_id}/tailor/{jd_id}")
+class InterviewFeedbackRequest(BaseModel):
+    answer: str = Field(pattern=r"\S", max_length=8000)
+    question: str = Field(min_length=1, max_length=4000)
+    competency: str = Field(min_length=1, max_length=4000)
+    jobDescription: str = Field("", max_length=6000)
+
+
+@router.post("/v1/resumes/{resume_id}/interview/feedback")
+@limiter.limit("10/minute")
+def create_interview_feedback(request: Request, response: Response, resume_id: str, payload: InterviewFeedbackRequest,
+                              user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    resume = db.query(Resume).filter_by(id=resume_id, userId=user.id).first()
+    if not resume:
+        raise HTTPException(404, "Resume not found.")
+    return generate_feedback(payload.answer, payload.question, payload.competency,
+                             payload.jobDescription, resume.rawText)
+
+
 @router.post("/v1/resumes/{resume_id}/tailor/{jd_id}")
-def tailor_resume(
+@limiter.limit("10/minute")
+def tailor_resume(request: Request, response: Response,
     resume_id: str,
     jd_id: str,
     user: User = Depends(get_current_user),
@@ -391,9 +354,9 @@ def tailor_resume(
 
 
 
-@router.get("/resumes/{resume_id}/proof-of-work")
 @router.get("/v1/resumes/{resume_id}/proof-of-work")
-def get_proof_of_work(
+@limiter.limit("10/minute")
+def get_proof_of_work(request: Request, response: Response,
     resume_id: str,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -404,3 +367,31 @@ def get_proof_of_work(
 
     return verify_proof_of_work(resume.rawText)
 
+
+
+class KeywordMatchRequest(BaseModel):
+    resumeText: str = Field(min_length=1, max_length=20000)
+    jdText: str = Field(min_length=1, max_length=20000)
+
+
+@router.post("/v1/keywords/match")
+@limiter.limit("60/minute")
+def match_resume_keywords(request: Request, response: Response,
+    payload: KeywordMatchRequest,
+    user: Optional[User] = Depends(get_current_user_optional),
+):
+    """Deterministic lexical keyword match between resume text and a pasted
+    job description. No model call — used for the live ATS preview."""
+    from ..services.analysis.keyword_matcher import match_keywords
+    result = match_keywords(payload.resumeText[:12000], payload.jdText[:8000])
+    matched = result.get("matched") or []
+    missing = result.get("missing") or []
+    total = len(matched) + len(missing)
+    return {
+        "score": result.get("score", 0),
+        "matched": matched,
+        "missing": missing,
+        "matchedCount": len(matched),
+        "total": total or result.get("total", 0),
+        "matchRate": result.get("matchRate", "0/0"),
+    }

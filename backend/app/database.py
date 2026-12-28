@@ -17,7 +17,7 @@ if db_url.startswith("postgresql://") or db_url.startswith("postgres://"):
     # Connect to PostgreSQL
     if db_url.startswith("postgres://"):
         db_url = "postgresql://" + db_url[len("postgres://"):]
-    engine = create_engine(db_url, pool_pre_ping=True)
+    engine = create_engine(db_url.replace("postgresql://", "postgresql+pg8000://", 1), pool_pre_ping=True)
 else:
     # Use SQLite by default for instant local setup
     if not db_url.startswith("sqlite"):
@@ -146,27 +146,3 @@ class ReviewLink(Base):
     createdAt = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     resume = relationship("Resume", back_populates="reviewLinks")
-
-def init_db():
-    """Create tables if they do not exist."""
-    Base.metadata.create_all(bind=engine)
-    if engine.dialect.name == "sqlite":
-        # Keep existing local databases usable until Alembic is introduced.
-        from sqlalchemy import inspect, text
-        inspector = inspect(engine)
-        existing = {column["name"] for column in inspector.get_columns("analyses")}
-        additions = {
-            "progress": "INTEGER NOT NULL DEFAULT 0",
-            "stage": "VARCHAR(32)",
-            "errorCode": "VARCHAR(64)",
-            "errorMessage": "TEXT",
-            "methodologyVersion": "VARCHAR(16)",
-            "durationMs": "INTEGER",
-        }
-        with engine.begin() as connection:
-            for name, definition in additions.items():
-                if name not in existing:
-                    connection.execute(text(f'ALTER TABLE analyses ADD COLUMN "{name}" {definition}'))
-
-# Auto-initialize on import
-init_db()

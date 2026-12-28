@@ -37,7 +37,7 @@ export default function PublicAtsChecker() {
   return (
     <div className="min-h-screen bg-[var(--bg-primary)] text-[var(--text-primary)]">
       <header className="h-16 border-b border-[var(--border-color)] flex items-center px-6 sticky top-0 bg-[var(--bg-secondary)]/80 backdrop-blur z-20">
-        <Link href="/" className="mr-6 text-[var(--text-secondary)] hover:text-white"><ArrowLeft size={20} /></Link>
+        <Link href="/" aria-label="Back to home" className="mr-6 text-[var(--text-secondary)] hover:text-white"><ArrowLeft size={20} /></Link>
         <BrandLogo size="sm" showBadge={false} />
         <div className="ml-auto flex items-center gap-4">
           <Link href="/auth" className="btn btn-ghost text-sm">Sign In</Link>

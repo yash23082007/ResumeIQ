@@ -106,10 +106,10 @@ export default function BrandLogo({
                 fontWeight: 800,
                 fontSize: dimensions.fontSize,
                 letterSpacing: '-0.04em',
-                color: 'var(--text-primary)',
+                color: 'var(--logo-ink, var(--text-primary))',
               }}
             >
-              Resume<span style={{ color: 'var(--accent-primary)' }}>IQ</span>
+              Resume<span style={{ color: 'var(--logo-accent, var(--accent-primary))' }}>IQ</span>
             </span>
 
             {/* 100% Free SaaS Pill Badge */}
@@ -120,9 +120,9 @@ export default function BrandLogo({
                   fontWeight: 800,
                   padding: '2px 8px',
                   borderRadius: '9999px',
-                  background: 'linear-gradient(135deg, rgba(5, 150, 105, 0.1) 0%, rgba(16, 185, 129, 0.15) 100%)',
-                  color: '#059669',
-                  border: '1px solid rgba(5, 150, 105, 0.3)',
+                  background: 'rgba(4, 120, 87, 0.08)',
+                  color: '#047857',
+                  border: '1px solid rgba(4, 120, 87, 0.35)',
                   textTransform: 'uppercase',
                   letterSpacing: '0.04em',
                   boxShadow: '0 1px 2px rgba(5, 150, 105, 0.08)',
@@ -133,7 +133,7 @@ export default function BrandLogo({
             )}
           </div>
 
-          <span style={{ fontSize: '0.675rem', color: 'var(--text-muted)', fontWeight: 500, marginTop: 2 }}>
+          <span style={{ fontSize: '0.675rem', color: 'var(--logo-sub, var(--text-secondary))', fontWeight: 500, marginTop: 2 }}>
             Resume measurement workspace
           </span>
         </div>

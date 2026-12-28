@@ -7,7 +7,6 @@ verbatim are dropped. If no grounded critique survives, the endpoint returns
 HTTP 503 — there is no local or hardcoded fallback.
 """
 
-from __future__ import annotations
 
 import logging
 from typing import Any, Dict, List, Optional
@@ -23,6 +22,9 @@ from ..services.external.provider import ProviderUnavailableError
 
 logger = logging.getLogger("resumeiq.routes.roast")
 
+from ..limiter import limiter
+from fastapi import Request, Response
+
 router = APIRouter(prefix="", tags=["Roast"])
 
 
@@ -33,9 +35,9 @@ class RoastRequest(BaseModel):
     severities: Optional[List[str]] = None
 
 
-@router.post("/resumes/{resume_id}/roast", status_code=status.HTTP_200_OK)
 @router.post("/v1/resumes/{resume_id}/roast", status_code=status.HTTP_200_OK)
-def roast_resume(
+@limiter.limit("10/minute")
+def roast_resume(request: Request, response: Response,
     resume_id: str,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -53,14 +55,32 @@ def roast_resume(
             headers={"Retry-After": "30"},
         )
 
+    # Attach the latest completed analysis axis scores so the client can render
+    # the 5-axis diagnostic radar with real data (null axes stay null).
+    from ..database import Analysis
+    latest = (
+        db.query(Analysis)
+        .filter(Analysis.resumeId == resume.id, Analysis.status == "completed")
+        .order_by(Analysis.createdAt.desc())
+        .first()
+    )
+    axes = (latest.subScores or {}) if latest else {}
+
     return {
         "resumeId": resume.id,
         "items": result["items"],
+        "axes": {
+            "impact": axes.get("content_impact"),
+            "ats": axes.get("ats_compatibility"),
+            "keywords": axes.get("keyword_relevance"),
+            "format": axes.get("formatting"),
+            "clarity": axes.get("readability"),
+        },
         "count": result["count"],
         "rejected": result.get("rejected", []),
         "provider": result["provider"],
         "model": result["model"],
-        "latencyMs": result["latency_ms"],
+        "latency_ms": result["latency_ms"],
         "cached": result["cached"],
         "inputTokens": result.get("input_tokens"),
         "outputTokens": result.get("output_tokens"),

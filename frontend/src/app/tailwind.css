@@ -1,0 +1,109 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+@theme {
+  /* ── ResumeIQ Neo-Brutalist tokens ─────────────────────────── */
+  --color-warm-bg: #FAFAF8;
+  --color-ink-primary: #111111;
+  --color-border-ink: #181818;
+  --color-orange-accent: #F15A38;
+  --color-yellow-accent: #F4D45E;
+  --color-lavender-accent: #8064E8;
+  --color-light-grey: #ECECE9;
+  --color-secondary-text: #737373;
+  --color-white-panel: #FFFFFF;
+  --color-orange-container: #FDEAE5;
+  --color-on-orange-container: #8C250E;
+  --color-yellow-container: #FEF8E2;
+  --color-on-yellow-container: #5C4B08;
+  --color-lavender-container: #EFEBFD;
+  --color-on-lavender-container: #3B2885;
+  --color-success: #39845B;
+  --color-on-success: #FFFFFF;
+  --color-success-container: #E6F3EC;
+  --color-on-success-container: #1E5236;
+  --color-error: #D84B3C;
+  --color-on-error: #101010;
+  --color-error-container: #FCEAE8;
+  --color-on-error-container: #8E251A;
+  --color-light-outline-variant: #D4D4D0;
+  --color-light-primary-container: #ECECE9;
+
+  /* Spacing scale (4px base gutters) */
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 16px;
+  --spacing-gutter-lg: 24px;
+  --spacing-gutter-xl: 32px;
+  --spacing-section: 48px;
+  --spacing-page-margin: 24px;
+
+  /* Type */
+  --font-display: "Space Grotesk", sans-serif;
+  --font-headline: "Space Grotesk", sans-serif;
+  --font-title: "Space Grotesk", sans-serif;
+  --font-body: "Inter", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+  --font-label: "IBM Plex Mono", sans-serif;
+
+  --text-display-lg: 56px;
+  --text-display-lg--line-height: 60px;
+  --text-display-lg--letter-spacing: -1.5px;
+  --text-display-lg--font-weight: 700;
+  --text-display-lg-mobile: 32px;
+  --text-display-lg-mobile--line-height: 36px;
+  --text-display-lg-mobile--letter-spacing: -0.75px;
+  --text-display-lg-mobile--font-weight: 700;
+  --text-display-md: 40px;
+  --text-display-md--line-height: 44px;
+  --text-display-md--letter-spacing: -1px;
+  --text-display-md--font-weight: 700;
+  --text-display-md-mobile: 28px;
+  --text-display-md-mobile--line-height: 32px;
+  --text-display-md-mobile--letter-spacing: -0.5px;
+  --text-display-md-mobile--font-weight: 700;
+  --text-headline-lg: 28px;
+  --text-headline-lg--line-height: 34px;
+  --text-headline-lg--letter-spacing: -0.5px;
+  --text-headline-lg--font-weight: 700;
+  --text-headline-md: 20px;
+  --text-headline-md--line-height: 26px;
+  --text-headline-md--letter-spacing: -0.25px;
+  --text-headline-md--font-weight: 700;
+  --text-title-md: 16px;
+  --text-title-md--line-height: 22px;
+  --text-title-md--font-weight: 700;
+  --text-body-lg: 16px;
+  --text-body-lg--line-height: 24px;
+  --text-body-md: 14px;
+  --text-body-md--line-height: 22px;
+  --text-body-sm: 13px;
+  --text-body-sm--line-height: 18px;
+  --text-mono-lg: 32px;
+  --text-mono-lg--line-height: 36px;
+  --text-mono-lg--letter-spacing: -0.5px;
+  --text-mono-lg--font-weight: 700;
+  --text-mono-md: 14px;
+  --text-mono-md--line-height: 20px;
+  --text-mono-md--font-weight: 500;
+  --text-label-lg: 12px;
+  --text-label-lg--line-height: 16px;
+  --text-label-lg--letter-spacing: 0.5px;
+  --text-label-lg--font-weight: 600;
+  --text-label-sm: 12px;
+  --text-label-sm--line-height: 14px;
+  --text-label-sm--letter-spacing: 0.25px;
+  --text-label-sm--font-weight: 500;
+
+  /* Radii — mockup scale: sm 8 / md 12 / lg 16 */
+  --radius-none: 0px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Hard offset shadows */
+  --shadow-offset: 4px 4px 0px #181818;
+  --shadow-offset-sm: 2px 2px 0px #181818;
+}

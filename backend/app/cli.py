@@ -27,6 +27,7 @@ from .services.scoring.score_engine import calculate_resume_score
 from .services.analysis.ats_checker import check_ats_compatibility, simulate_ats
 from .services.external.pow_verifier import verify_proof_of_work
 from .services.external.roast import generate_roast
+from .services.external.improve import generate_improve_suggestions
 from .services.external.provider import ProviderUnavailableError
 
 # ANSI Colors
@@ -73,6 +74,7 @@ def run_cli():
     parser.add_argument("--fail-under", type=float, help="Fail with exit code 1 if score is below this threshold (for CI/CD)", default=0.0)
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     parser.add_argument("--roast", action="store_true", help="Run AI Recruiter Roast engine")
+    parser.add_argument("--improve", action="store_true", help="Generate improve suggestions for the resume")
     parser.add_argument("--verify-pow", action="store_true", help="Check public developer proof-of-work (GitHub/Codeforces)")
 
     args = parser.parse_args()
@@ -172,6 +174,30 @@ def run_cli():
         except Exception as exc:
             print(f"{RED}Error generating roast: {exc}{RESET}")
         print(f"{MAGENTA}{BOLD}============================================================{RESET}\n")
+
+    # Improve option
+    if args.improve:
+        print(f"\n{MAGENTA}{BOLD}==================== IMPROVE SUGGESTIONS ===================={RESET}")
+        try:
+            improve_res = generate_improve_suggestions(raw_text)
+            print(f"Provider: {improve_res.get('provider')} ({improve_res.get('model')}) | Edits: {improve_res.get('count')}\n")
+            for edit in improve_res.get("edits", []):
+                print(f"  [{edit.get('type', 'wording')}] Section: {edit.get('section', '')}")
+                print(f"     Original: {edit.get('original_text', '')}")
+                print(f"     Suggested: {edit.get('suggested_text', '')}")
+                print(f"     Reason: {edit.get('reason', '')}")
+                if edit.get("has_placeholder_metric"):
+                    print(f"     Note: add a real metric (e.g., [ADD REAL METRIC] — supply the real number)")
+                print()
+            if improve_res.get("rejections"):
+                print(f"Rejected edits: {len(improve_res.get('rejections', []))}")
+                for rej in improve_res.get("rejections", []):
+                    print(f"  - {rej}")
+        except ProviderUnavailableError as err:
+            print(f"{RED}AI Improve unavailable: {err}{RESET}")
+        except Exception as exc:
+            print(f"{RED}Error generating improve suggestions: {exc}{RESET}")
+        print(f"{MAGENTA}{BOLD}======================================================{RESET}\n")
 
     print("-" * 70)
     if args.fail_under > 0:

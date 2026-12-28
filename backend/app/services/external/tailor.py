@@ -11,7 +11,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from .provider import ChatRequest, ProviderUnavailableError, chat_completion
-from .schemas import extract_json, enforce_improve_edit, _normalize_text
+from .schemas import extract_json, enforce_improve_edit
 
 logger = logging.getLogger("resumeiq.external.tailor")
 
@@ -78,11 +78,11 @@ def generate_tailored_resume(resume_text: str, jd_text: str, parsed_json: Option
         raise ProviderUnavailableError("AI provider response was not a JSON object.")
 
     # Strict validation of each suggestion: original must appear verbatim
-    # (whitespace-normalized) in resume_text, and suggested_text must pass the
+    # in resume_text, and suggested_text must pass the
     # numeric-claim guard with only "[ADD REAL METRIC]" allowed.
     accepted: list = []
     rejections: list = []
-    haystack = _normalize_text(resume_text)
+    haystack = resume_text
     for idx, item in enumerate(raw.get("suggestions") or [], start=1):
         if not isinstance(item, dict):
             rejections.append(f"suggestion #{idx}: not an object")
@@ -94,7 +94,7 @@ def generate_tailored_resume(resume_text: str, jd_text: str, parsed_json: Option
         if not original or not suggested:
             rejections.append(f"suggestion #{idx} ({section}): empty original or suggested text")
             continue
-        if _normalize_text(original) not in haystack:
+        if original not in haystack:
             rejections.append(f"suggestion #{idx} ({section}): original text not found verbatim in resume")
             continue
         problem = enforce_improve_edit(original, suggested)

@@ -13,7 +13,6 @@ from ..services.scoring.score_engine import run_analysis_job, METHODOLOGY_VERSIO
 
 router = APIRouter(prefix="", tags=["Analysis"])
 
-@router.get("/analyses/{analysis_id}")
 @router.get("/v1/analyses/{analysis_id}")
 def get_analysis(
     analysis_id: str,
@@ -58,7 +57,6 @@ def get_analysis(
         "retryable": analysis.status == "failed",
     }
 
-@router.post("/analyses/{analysis_id}/retry")
 @router.post("/v1/analyses/{analysis_id}/retry")
 def retry_analysis(
     analysis_id: str,
@@ -94,10 +92,9 @@ def retry_analysis(
     return {
         "id": analysis.id,
         "status": "queued",
-        "message": "Analysis re-queued. Poll GET /api/analyses/{id} for status.",
+        "message": "Analysis re-queued. Poll GET /api/v1/analyses/{id} for status.",
     }
 
-@router.get("/analyses")
 @router.get("/v1/analyses")
 def list_analyses(
     user: User = Depends(get_current_user),

@@ -4,27 +4,30 @@ ResumeIQ — Export & Sharing Routes (FastAPI)
 
 from datetime import datetime, timedelta, timezone
 import secrets
+from hashlib import sha256
 from io import BytesIO
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from reportlab.lib.pagesizes import LETTER
 from reportlab.pdfgen import canvas
 from docx import Document
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..database import get_db, User, ResumeDraft, ReviewLink, Resume
 from ..middleware.auth import get_current_user
 
+from ..limiter import limiter
+from fastapi import Request, Response
+
 router = APIRouter(prefix="", tags=["Export & Share"])
 
 class ShareRequest(BaseModel):
-    expiresInHours: int = 24
+    expiresInHours: int = Field(24, ge=1, le=720)
 
 class ExportRequest(BaseModel):
     draftId: str
 
-@router.post("/export/pdf")
 @router.post("/v1/export/pdf")
 def export_pdf(payload: ExportRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     draft = db.query(ResumeDraft).filter(ResumeDraft.id == payload.draftId, ResumeDraft.userId == user.id).first()
@@ -65,7 +68,6 @@ def export_pdf(payload: ExportRequest, user: User = Depends(get_current_user), d
     output.seek(0)
     return StreamingResponse(output, media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="resume.pdf"'})
 
-@router.post("/export/docx")
 @router.post("/v1/export/docx")
 def export_docx(payload: ExportRequest, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     draft = db.query(ResumeDraft).filter(ResumeDraft.id == payload.draftId, ResumeDraft.userId == user.id).first()
@@ -96,7 +98,7 @@ def export_docx(payload: ExportRequest, user: User = Depends(get_current_user), 
     return StreamingResponse(output, media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 def _safe_filename(name: str, ext: str) -> str:
-    base = "".join(c if c.isalnum() or c in " -_" else "" for c in (name or "resume")).strip() or "resume"
+    base = "".join(c if c.isascii() and c.isalnum() or c in " -_" else "" for c in (name or "resume")).strip() or "resume"
     return f"{base[:60]}.{ext}"
 
 
@@ -112,21 +114,21 @@ def _render_text_pdf(text: str, title: str) -> BytesIO:
             pdf.showPage()
             cursor_y = height - 54
         pdf.setFont(font, size)
-        pdf.drawString(54, cursor_y, str(line)[:110])
+        pdf.drawString(54, cursor_y, str(line))
         cursor_y -= gap
 
-    write_line(title or "Resume", "Helvetica-Bold", 16, 22)
-    for line in (text or "").splitlines():
-        stripped = line.strip()
-        if not stripped:
-            cursor_y -= 6
-            continue
-        if stripped.isupper() and len(stripped) < 60:
-            write_line(stripped, "Helvetica-Bold", 11, 18)
-        elif stripped.startswith(("•", "-", "*")):
-            write_line(f"  {stripped}", "Helvetica", 10, 13)
-        else:
-            write_line(stripped, "Helvetica", 10, 13)
+    for line in text.expandtabs(4).splitlines():
+        font = "Helvetica-Bold" if line.isupper() and len(line) < 60 else "Helvetica"
+        start = 0
+        while pdf.stringWidth(line[start:], font, 10) > width - 108:
+            end = start + 1
+            while pdf.stringWidth(line[start:end + 1], font, 10) <= width - 108:
+                end += 1
+            split = line.rfind(" ", start, end)
+            end = split + 1 if split > start else end
+            write_line(line[start:end], font)
+            start = end
+        write_line(line[start:], font)
     pdf.save()
     output.seek(0)
     return output
@@ -134,24 +136,16 @@ def _render_text_pdf(text: str, title: str) -> BytesIO:
 
 def _render_text_docx(text: str, title: str) -> BytesIO:
     document = Document()
-    document.add_heading(title or "Resume", level=0)
-    for line in (text or "").splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.isupper() and len(stripped) < 60:
-            document.add_heading(stripped, level=2)
-        elif stripped.startswith(("•", "-", "*")):
-            document.add_paragraph(stripped.lstrip("•-* ").strip(), style="List Bullet")
-        else:
-            document.add_paragraph(stripped)
+    for line in text.splitlines():
+        paragraph = document.add_paragraph(line)
+        if line.isupper() and len(line) < 60:
+            paragraph.runs[0].bold = True
     output = BytesIO()
     document.save(output)
     output.seek(0)
     return output
 
 
-@router.get("/resumes/{resume_id}/export/{file_format}")
 @router.get("/v1/resumes/{resume_id}/export/{file_format}")
 def export_resume_file(
     resume_id: str,
@@ -187,9 +181,9 @@ def export_resume_file(
     )
 
 
-@router.post("/share/resume/{resume_id}", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/share/resume/{resume_id}", status_code=status.HTTP_201_CREATED)
-def create_share_link(
+@limiter.limit("10/minute")
+def create_share_link(request: Request, response: Response,
     resume_id: str,
     payload: ShareRequest,
     user: User = Depends(get_current_user),
@@ -205,7 +199,7 @@ def create_share_link(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Expiry must be between 1 and 720 hours.")
 
     link = ReviewLink(
-        token=token,
+        token=sha256(token.encode()).hexdigest(),
         resumeId=resume_id,
         expiresAt=expires_at
     )
@@ -220,10 +214,9 @@ def create_share_link(
         }
     }
 
-@router.delete("/share/{token}")
 @router.delete("/v1/share/{token}")
 def revoke_share_link(token: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    link = db.query(ReviewLink).join(Resume, ReviewLink.resumeId == Resume.id).filter(ReviewLink.token == token, Resume.userId == user.id).first()
+    link = db.query(ReviewLink).join(Resume, ReviewLink.resumeId == Resume.id).filter(ReviewLink.token == sha256(token.encode()).hexdigest(), Resume.userId == user.id).first()
     if not link:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share link not found.")
     db.delete(link)

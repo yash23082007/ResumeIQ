@@ -3,7 +3,6 @@ ResumeIQ — Application Configuration (FastAPI)
 Loads environment variables with robust defaults for local development and production.
 """
 
-import os
 from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -35,6 +34,15 @@ class Settings(BaseSettings):
     GROQ_MODEL: str = "openai/gpt-oss-20b"
     GROQ_TIMEOUT_SECONDS: float = 30.0
 
+    OPENROUTER_API_KEY: str = ""
+    OPENROUTER_MODEL: str = "openrouter/free"
+
+    # Google AI Studio (Gemini) — free tier, OpenAI-compatible endpoint
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    AI_CACHE_TTL_SECONDS: int = 900
+    AI_CACHE_ENABLED: bool = True
+
     # CORS
     CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,https://resume-iq-sigma-rouge.vercel.app"
 
@@ -62,11 +70,15 @@ class Settings(BaseSettings):
             raise RuntimeError("CORS_ORIGINS cannot contain '*' when credentials are enabled.")
         if self.is_prod and not self.cors_origin_list:
             raise RuntimeError("CORS_ORIGINS must contain at least one HTTPS origin in production.")
-        if self.is_prod and self.STORAGE_BACKEND == "local" and not self.UPLOAD_DIR.startswith("/var/data"):
-            raise RuntimeError("Production local storage requires a mounted persistent directory or external storage.")
+        if self.STORAGE_BACKEND not in {"local", "database"} or (self.is_prod and self.STORAGE_BACKEND == "local"):
+            raise RuntimeError("Use STORAGE_BACKEND=database in production.")
+        if self.is_prod and not self.DATABASE_URL.startswith(("postgres://", "postgresql://")):
+            raise RuntimeError("Production requires PostgreSQL.")
+        if self.GROQ_MODEL not in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
+            raise RuntimeError("Unsupported Groq model.")
+        if self.OPENROUTER_MODEL != "openrouter/free" and not self.OPENROUTER_MODEL.endswith(":free"):
+            raise RuntimeError("Use a free OpenRouter model.")
+
 
 settings = Settings()
 settings.validate_runtime()
-
-# Ensure upload directory exists
-os.makedirs(settings.UPLOAD_DIR, exist_ok=True)

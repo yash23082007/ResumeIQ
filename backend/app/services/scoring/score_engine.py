@@ -277,10 +277,12 @@ def run_full_analysis_sync(
         analysis.durationMs = round((__import__("time").perf_counter() - started_at) * 1000)
         db.commit()
 
-        print(f"✓ Analysis {analysis_id} completed successfully — Overall Score: {overall_score}")
+        print(f"Analysis {analysis_id} completed successfully - Overall Score: {overall_score}")
 
     except Exception:
+        import traceback
         print(f"Analysis {analysis_id} failed")
+        traceback.print_exc()
         db.rollback()
         analysis.status = "failed"
         analysis.stage = "failed"

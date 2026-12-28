@@ -17,7 +17,6 @@ class ContactRequest(BaseModel):
     subject: Optional[str] = "General Question"
     message: str
 
-@router.post("/contact", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/contact", status_code=status.HTTP_201_CREATED)
 def submit_contact(
     payload: ContactRequest,

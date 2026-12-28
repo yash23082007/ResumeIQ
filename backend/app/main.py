@@ -20,7 +20,12 @@ from fastapi.responses import JSONResponse
 from typing import Any, Dict
 
 from .config import settings
-from .database import init_db, SessionLocal
+import asyncio
+from datetime import datetime, timedelta, timezone
+from .database import Analysis, SessionLocal
+from .middleware.limits import UploadLimit
+from .services.external.provider import user_key, status as provider_status, ProviderUnavailableError
+from .services.storage import store
 from .routes.auth import router as auth_router
 from .routes.resumes import router as resumes_router
 from .routes.analysis import router as analysis_router
@@ -32,16 +37,35 @@ from .routes.contact import router as contact_router
 from .routes.tailor import router as tailor_router
 from .routes.improve import router as improve_router
 
+def reap_stale():
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
+    with SessionLocal.begin() as db:
+        db.query(Analysis).filter(Analysis.status.in_(["queued", "processing"]),
+                                  Analysis.updatedAt < cutoff).update(
+            dict(status="failed", stage="failed", errorCode="STALE",
+                 errorMessage="Job timed out. Retry the analysis."), synchronize_session=False)
+
+
+async def reaper():
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await asyncio.to_thread(reap_stale)
+        except Exception:
+            logging.exception("Could not reap stale analyses")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: validate runtime configuration. Schema is owned by Alembic
-    # migrations; there is no create_all() or ad-hoc ALTER in request paths.
     settings.validate_runtime()
-    print("[OK] ResumeIQ FastAPI Backend Initialized")
-    print("[OK] External provider layer: Groq (primary) -> OpenRouter :free -> BYOK")
-    print(f"[OK] Upload Directory: {settings.UPLOAD_DIR}")
-    yield
-    # Shutdown
+    await asyncio.to_thread(reap_stale)
+    task = asyncio.create_task(reaper())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
 
 app = FastAPI(
     title="ResumeIQ API",
@@ -54,21 +78,31 @@ app = FastAPI(
 )
 
 # ─── CORS Middleware ────────────────────────────────────────────────────
+app.add_middleware(UploadLimit)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Accept", "Content-Type", "Authorization", "X-Request-ID"],
+    allow_headers=["Accept", "Content-Type", "Authorization", "X-Request-ID", "X-Groq-Key"],
 )
 
 # ─── Request Tracking Middleware ────────────────────────────────────────
 @app.middleware("http")
 async def add_security_and_tracking_headers(request: Request, call_next):
-    request_id = request.headers.get("x-request-id", f"req_{uuid.uuid4()}")
-    started = time.perf_counter()
-    response = await call_next(request)
-    logging.getLogger("resumeiq.request").info("request_id=%s method=%s path=%s status=%s duration_ms=%s", request_id, request.method, request.url.path, response.status_code, round((time.perf_counter() - started) * 1000))
+    origin = request.headers.get("origin")
+    if origin and request.method not in ("GET", "HEAD", "OPTIONS") and origin not in settings.cors_origin_list:
+        return JSONResponse({"detail": "Origin denied."}, 403)
+    request_id = str(uuid.uuid4())
+    key = request.headers.get("x-groq-key", "")
+    if key and (len(key) > 256 or not key.isascii() or not key.isprintable() or key.strip() != key):
+        return JSONResponse({"detail": "Invalid key format."}, 400)
+    token = user_key.set(key)
+    try:
+        response = await call_next(request)
+    finally:
+        user_key.reset(token)
+    response.headers["cache-control"] = "no-store"
     response.headers["x-request-id"] = request_id
     response.headers["x-content-type-options"] = "nosniff"
     response.headers["x-frame-options"] = "DENY"
@@ -107,31 +141,16 @@ async def global_exception_handler(request: Request, exc: Exception):
         }
     )
 
-def _provider_status() -> Dict[str, Any]:
-    """Report which external providers have keys configured (never the keys)."""
-    from .services.external.provider import PROVIDER_GROQ, PROVIDER_OPENROUTER
-
-    return {
-        "groq": {
-            "configured": bool(os.getenv("GROQ_API_KEY")),
-            "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
-            "tier": "free",
-        },
-        "openrouter": {
-            "configured": bool(os.getenv("OPENROUTER_API_KEY")),
-            "model": os.getenv("OPENROUTER_MODEL", "openrouter/free"),
-            "tier": "free",
-        },
-        "byok": {
-            "available": True,
-            "note": "User supplies their own free API key per request; never sent to the browser.",
-        },
-        "primary": os.getenv("LLM_PROVIDER", "groq"),
-        "fallback": "openrouter",
-    }
+@app.exception_handler(ProviderUnavailableError)
+async def unavailable(request, exc):
+    return JSONResponse({"detail": str(ProviderUnavailableError())}, 503, headers={"Retry-After": "30"})
 
 
-# ─── Include API Routers ────────────────────────────────────────────────
+@app.get("/api/v1/providers")
+def providers():
+    return provider_status()
+
+
 app.include_router(auth_router, prefix="/api")
 app.include_router(resumes_router, prefix="/api")
 app.include_router(analysis_router, prefix="/api")
@@ -146,54 +165,22 @@ from .routes.roast import router as roast_router
 app.include_router(roast_router, prefix="/api")
 
 # ─── System Health & Methodology Endpoints ──────────────────────────────
-@app.get("/api/health/live")
 @app.get("/api/v1/health/live")
 def health_live():
-    return {
-        "status": "live",
-        "service": "resumeiq-python",
-        "environment": settings.APP_ENV,
-        "engine": "external-llm",
-        "providers": _provider_status(),
-    }
+    return {"status": "live"}
 
-@app.get("/api/health/ready")
+
 @app.get("/api/v1/health/ready")
-@app.get("/api/health")
-@app.get("/api/v1/health")
 def health_ready():
-    db = SessionLocal()
     try:
-        db.execute(__import__("sqlalchemy").text("SELECT 1"))
+        with SessionLocal() as db:
+            db.query(Analysis.id).limit(1).all()
+        if store().ready():
+            return {"status": "ready", "engine": "external-only", "storage": settings.STORAGE_BACKEND}
     except Exception:
-        return JSONResponse(status_code=503, content={"status": "not_ready", "database": {"connected": False}})
-    finally:
-        db.close()
-    storage_ready = os.path.isdir(settings.UPLOAD_DIR) and os.access(settings.UPLOAD_DIR, os.W_OK)
-    if not storage_ready:
-        return JSONResponse(
-            status_code=503,
-            content={"status": "not_ready", "storage": {"connected": False}}
-        )
-    return {
-        "status": "ready",
-        "service": "resumeiq-python",
-        "environment": settings.APP_ENV,
-        "database": {
-            "mode": "sqlite" if "sqlite" in settings.DATABASE_URL else "postgres",
-            "connected": True
-        },
-        "storage": {
-            "backend": settings.STORAGE_BACKEND,
-            "path": settings.UPLOAD_DIR,
-            "connected": True
-        },
-        "ml": {
-            "mode": "external-llm-only",
-            "local_ml_used": False,
-            "providers": _provider_status(),
-        }
-    }
+        pass
+    return JSONResponse({"status": "not_ready"}, 503)
+
 
 @app.get("/api/v1/methodology/current")
 def get_methodology():

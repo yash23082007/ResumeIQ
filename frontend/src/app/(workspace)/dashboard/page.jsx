@@ -1,580 +1,399 @@
 'use client';
 
-import { useState, useEffect, useContext, useRef } from 'react';
+import { useState, useEffect, useContext } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  LayoutDashboard, FileText, Upload, Briefcase,
-  LogOut, Plus, ChevronRight, Clock, Loader2, X, FileUp, Search,
-  Sparkles, CheckCircle2, TrendingUp, Layers, Trash2, ArrowUpDown,
-  Home, RefreshCw, BarChart2
+  X, FileUp, Loader2
 } from 'lucide-react';
 import { AuthContext } from '@/context/AuthContext';
-import { resumeAPI, jobAPI, getApiErrorMessage } from '@/services/api';
-import BrandLogo from '@/components/BrandLogo';
-import ScoreCircle from '@/components/ScoreCircle';
-import Toast from '@/components/Toast';
+import { resumeAPI, analysisAPI, exportAPI, getApiErrorMessage } from '@/services/api';
 
-export default function Dashboard() {
-  const { user, logout, isMounted, authLoading } = useContext(AuthContext);
+
+// Minimal line-level diff for version comparison (LCS on trimmed lines).
+function fmtDate(d){
+  return d ? new Date(d).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '—';
+}
+function fmtDateShort(d){
+  return d ? new Date(d).toLocaleDateString('en-US',{month:'short',day:'numeric'}) : '—';
+}
+function lineDiff(a, b){
+  const A = a.split('\n'), B = b.split('\n');
+  const n = A.length, m = B.length;
+  const dp = Array.from({length:n+1},()=>new Uint16Array(m+1));
+  for(let i=n-1;i>=0;i--) for(let j=m-1;j>=0;j--)
+    dp[i][j] = A[i]===B[j] ? dp[i+1][j+1]+1 : Math.max(dp[i+1][j],dp[i][j+1]);
+  const out = {removed:[], added:[]};
+  let i=0,j=0;
+  while(i<n && j<m){
+    if(A[i]===B[j]){i++;j++;}
+    else if(dp[i+1][j]>=dp[i][j+1]){out.removed.push(A[i]);i++;}
+    else {out.added.push(B[j]);j++;}
+  }
+  while(i<n) out.removed.push(A[i++]);
+  while(j<m) out.added.push(B[j++]);
+  return out;
+}
+
+export default function MyResumes() {
+  const { user, isMounted, authLoading } = useContext(AuthContext);
   const router = useRouter();
 
   const [resumes, setResumes] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [uploading, setUploading] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-  const [showJDModal, setShowJDModal] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState('newest');
-  const [jds, setJds] = useState([]);
-  const [newJdTitle, setNewJdTitle] = useState('');
-  const [newJdCompany, setNewJdCompany] = useState('');
-  const [newJdText, setNewJdText] = useState('');
-  const [savingJd, setSavingJd] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [toast, setToast] = useState({ message: '', tone: 'error' });
-  const fileInputRef = useRef(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('updated');
+  const [drawer, setDrawer] = useState(null); // {resume, versions, loading}
+  const [activity, setActivity] = useState([]);
+  const [verCounts, setVerCounts] = useState({});
+  const [diff, setDiff] = useState(null); // {aLabel,bLabel,removed,added,loading}
+  const [exportMsg, setExportMsg] = useState('');
 
   useEffect(() => {
-    if (isMounted && !authLoading && !user) {
-      router.push('/auth');
-    }
+    if (isMounted && !authLoading && !user) router.push('/auth');
   }, [user, isMounted, authLoading, router]);
 
   const fetchResumes = () => {
     setLoadError('');
     resumeAPI.list()
-      .then(({ data }) => {
-        setResumes(data);
-        setLoading(false);
+      .then(async ({ data }) => {
+        setResumes(data); setLoading(false);
+        const counts = await Promise.all(data.map(r =>
+          resumeAPI.getVersions(r.id).then(({ data: v }) => [r.id, v.length]).catch(() => [r.id, null])
+        ));
+        setVerCounts(Object.fromEntries(counts));
       })
       .catch((err) => {
-        console.error('Failed to load resumes:', err);
-        setLoadError(err.response?.data?.detail || 'Workspace data could not be loaded.');
+        setLoadError(getApiErrorMessage(err, 'Workspace data could not be loaded.'));
         setLoading(false);
       });
   };
-
-  const fetchJds = () => {
-    jobAPI.list()
-      .then(({ data }) => setJds(data))
-      .catch(() => {});
-  };
-
   useEffect(() => {
     if (authLoading || !user) return;
-    const timer = window.setTimeout(() => {
+    const t = window.setTimeout(() => {
       fetchResumes();
-      fetchJds();
+      analysisAPI.list().then(({data})=>setActivity(data.slice(0,4))).catch(()=>{});
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => window.clearTimeout(t);
   }, [authLoading, user]);
 
-  const handleUpload = async (file) => {
-    if (!file) return;
-    setUploading(true);
+  async function openVersions(resume) {
+    setDrawer({ resume, versions: null });
+    setDiff(null);
     try {
-      const { data } = await resumeAPI.upload(file);
-      router.push(`/resume/${data.id}`);
-    } catch (err) {
-      setToast({ message: getApiErrorMessage(err, 'Upload failed. Please ensure the file is a valid PDF, DOCX, or TXT under 10MB.'), tone: 'error' });
-    } finally {
-      setUploading(false);
+      const { data } = await resumeAPI.getVersions(resume.id);
+      setDrawer(d => d && d.resume.id === resume.id ? { ...d, versions: data } : d);
+    } catch {
+      setDrawer(d => d && ({ ...d, versions: [] }));
     }
-  };
+  }
 
-  const handleDrop = (e) => {
-    e.preventDefault();
-    setDragOver(false);
-    const file = e.dataTransfer.files[0];
-    if (file) handleUpload(file);
-  };
-
-  const handleSeedDemoData = async () => {
-    setUploading(true);
+  async function compareVersions(prev, next){
+    if(diff?.loading) return;
+    setDiff({aLabel:'v'+prev.version,bLabel:'v'+next.version,removed:[],added:[],loading:true});
     try {
-      const sampleText = `Alex Morgan
-alex.morgan@email.com | (555) 019-2834 | linkedin.com/in/alexmorgan | San Francisco, CA
-
-SUMMARY
-Senior Full Stack Engineer with 6+ years of experience designing web applications, microservices, and cloud systems. Experienced in improving production systems and mentoring engineers.
-
-EXPERIENCE
-Senior Software Engineer — CloudScale Technologies (2022 – Present)
-• Spearheaded the architectural migration of a monolithic API to Node.js microservices, reducing p99 latency by 42% for 1.5M monthly active users.
-• Orchestrated automated CI/CD pipelines with GitHub Actions and Docker, accelerating release cadence from bi-weekly to 5 deployments daily.
-• Responsible for leading daily standups and mentoring 4 junior engineers on distributed systems best practices.
-• Helped with database query optimization, improving PostgreSQL throughput by 30%.
-
-Software Engineer — Nexa Solutions (2019 – 2022)
-• Engineered real-time data streaming pipelines with Redis Pub/Sub and WebSocket, handling 50k events per second.
-• Built responsive client-facing dashboards using React, TypeScript, and Tailwind CSS.
-• Assisted with writing unit and integration tests, increasing code coverage to 88%.
-
-EDUCATION
-Bachelor of Science in Computer Science — University of Washington (2015 – 2019)
-
-SKILLS
-JavaScript, TypeScript, React, Node.js, Express, PostgreSQL, Redis, Docker, AWS, GraphQL, REST APIs, Git`;
-
-      const blob = new Blob([sampleText], { type: 'text/plain' });
-      const file = new File([blob], 'sample_resume.txt', { type: 'text/plain' });
-      const { data } = await resumeAPI.upload(file, 'Alex Morgan — Staff Profile');
-
-      // Create a sample job description as well
-      await jobAPI.create(
-        'Senior Full Stack Engineer',
-        'Stripe / Tech Tier',
-        'Looking for a Senior Full Stack Engineer with expertise in TypeScript, React, Node.js, PostgreSQL, Redis, Docker, and AWS microservices.'
-      ).catch(() => {});
-
-      router.push(`/resume/${data.id}`);
-    } catch (err) {
-      setToast({ message: getApiErrorMessage(err, 'Failed to load sample demo resume.'), tone: 'error' });
-    } finally {
-      setUploading(false);
+      const [ra, rb] = await Promise.all([resumeAPI.get(prev.id), resumeAPI.get(next.id)]);
+      const d = lineDiff(ra.data.rawText||'', rb.data.rawText||'');
+      setDiff({aLabel:'v'+prev.version,bLabel:'v'+next.version,
+        removed:d.removed.filter(l=>l.trim()).slice(0,30),
+        added:d.added.filter(l=>l.trim()).slice(0,30),loading:false});
+    } catch {
+      setDiff(null);
     }
-  };
+  }
 
-  const handleDeleteResume = async (e, resumeId) => {
-    e.stopPropagation();
-    if (!window.confirm('Are you sure you want to delete this resume and its analysis history?')) return;
+  async function doExport(resumeId, fmt) {
     try {
-      await resumeAPI.delete(resumeId);
-      setResumes(prev => prev.filter(r => r.id !== resumeId));
+      const { data } = await exportAPI.resumeFile(resumeId, fmt);
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(data);
+      a.download = `resume-${fmt}.${fmt}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     } catch (err) {
-      setToast({ message: getApiErrorMessage(err, 'Failed to delete resume.'), tone: 'error' });
+      alert(getApiErrorMessage(err, 'Export failed.'));
     }
-  };
+  }
 
-  const handleCreateJD = async (e) => {
-    e.preventDefault();
-    if (!newJdTitle.trim() || !newJdText.trim()) return;
-    setSavingJd(true);
-    try {
-      await jobAPI.create(newJdTitle, newJdCompany, newJdText);
-      setNewJdTitle('');
-      setNewJdCompany('');
-      setNewJdText('');
-      fetchJds();
-    } catch (err) {
-      setToast({ message: getApiErrorMessage(err, 'Failed to save job description.'), tone: 'error' });
-    } finally {
-      setSavingJd(false);
-    }
-  };
-
-  const handleDeleteJD = async (e, jdId) => {
-    e.stopPropagation();
-    try {
-      await jobAPI.delete(jdId);
-      setJds(prev => prev.filter(j => j.id !== jdId));
-    } catch (err) {
-      setToast({ message: getApiErrorMessage(err, 'Failed to delete job description.'), tone: 'error' });
-    }
-  };
-
-  const getResumeScore = (r) => {
-    if (r.latestScore !== undefined && r.latestScore !== null) return Math.round(r.latestScore);
-    if (r.latestAnalysis?.score !== undefined && r.latestAnalysis?.score !== null) return Math.round(r.latestAnalysis.score);
-    if (r.analyses?.[0]?.overallScore !== undefined && r.analyses?.[0]?.overallScore !== null) return Math.round(r.analyses[0].overallScore);
-    return null;
-  };
-
-  // Filter and sort resumes
-  const filteredResumes = resumes.filter(r => {
-    const q = searchQuery.toLowerCase();
-    const name = (r.fileName || r.label || 'Untitled Resume').toLowerCase();
-    return name.includes(q);
-  }).sort((a, b) => {
-    if (sortBy === 'newest') return new Date(b.createdAt) - new Date(a.createdAt);
-    if (sortBy === 'oldest') return new Date(a.createdAt) - new Date(b.createdAt);
-    if (sortBy === 'score-high') {
-      const sA = getResumeScore(a) || 0;
-      const sB = getResumeScore(b) || 0;
-      return sB - sA;
-    }
-    return 0;
+  const filtered = resumes.filter(r =>
+    (r.fileName || r.label || 'Untitled Resume').toLowerCase().includes(searchQuery.toLowerCase())
+  ).sort((a, b) => {
+    if (sortBy === 'name') return (a.fileName || '').localeCompare(b.fileName || '');
+    if (sortBy === 'version') return (b.version || 1) - (a.version || 1);
+    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
   });
 
-  // Calculate high-level stats
-  const totalAnalyzed = resumes.length;
-  const scoredResumes = resumes.map(getResumeScore).filter(s => s !== null);
-  const avgScore = scoredResumes.length > 0 
-    ? Math.round(scoredResumes.reduce((acc, s) => acc + s, 0) / scoredResumes.length) 
-    : 0;
-  const topScore = scoredResumes.length > 0 
-    ? Math.max(...scoredResumes) 
-    : 0;
+  const initials = (user?.email || '?').slice(0, 2).toUpperCase();
 
   return (
-    <div className="app-layout">
-      <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast({ message: '', tone: 'error' })} />
-      {/* ─── Sidebar Navigation ─── */}
-      <aside className="sidebar">
-        <div className="sidebar-logo">
-          <BrandLogo size="sm" badgeText="Free" />
-        </div>
-
-        <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <button className="nav-item active">
-            <LayoutDashboard size={17} />
-            <span>Workspace</span>
-          </button>
-
-          <Link href="/builder" className="nav-item" style={{ textDecoration: 'none' }}>
-            <FileText size={17} />
-            <span>Build a resume</span>
+    <div className="min-h-screen bg-warm-bg text-ink-primary font-body flex flex-col pb-20 md:pb-0">
+      <header className="max-w-6xl w-full mx-auto px-gutter-md md:px-gutter-lg h-16 flex items-center justify-between">
+        <div className="flex items-center gap-gutter-lg">
+          <Link href="/" className="flex items-center gap-gutter-sm" aria-label="ResumeIQ home">
+            <span className="w-8 h-8 rounded-sm bg-ink-primary text-white-panel border-2 border-border-ink flex items-center justify-center font-mono text-label-lg font-bold">IQ</span>
+            <span className="font-headline text-title-md text-ink-primary">ResumeIQ</span>
           </Link>
-
-          <button className="nav-item" onClick={() => setShowJDModal(true)}>
-            <Briefcase size={17} />
-            <span>Target Roles ({jds.length})</span>
-          </button>
-
-          <Link href="/" className="nav-item" style={{ textDecoration: 'none' }}>
-            <Home size={17} />
-            <span>Public Site</span>
-          </Link>
-        </nav>
-
-        <div style={{ paddingTop: 16, borderTop: '1px solid var(--border)' }}>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: 8, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {user?.email || 'Candidate'}
-          </div>
-          <button 
-            className="nav-item" 
-            onClick={() => { logout(); router.push('/auth'); }}
-            style={{ color: 'var(--danger-text)' }}
-          >
-            <LogOut size={16} />
-            <span>Sign Out</span>
-          </button>
+          <nav aria-label="Primary" className="hidden md:flex items-center gap-gutter-md">
+            <Link href="/" className="px-gutter-sm py-1.5 rounded-sm font-label text-label-sm text-secondary-text hover:text-ink-primary">Home</Link>
+            <span aria-current="page" className="px-gutter-sm py-1.5 rounded-sm bg-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm text-ink-primary">My Resumes</span>
+          </nav>
         </div>
-      </aside>
+        <Link href="/settings" aria-label="Account settings" className="flex items-center gap-gutter-xs px-2 py-1 rounded-full bg-white-panel border border-border-ink offset-shadow-sm hover:bg-light-grey">
+          <span className="w-7 h-7 rounded-full bg-lavender-container text-on-lavender-container border border-lavender-accent flex items-center justify-center font-mono text-label-sm font-bold">{initials}</span>
+          <span className="hidden sm:inline font-label text-label-sm text-ink-primary pr-1">{user?.email?.split('@')[0]}</span>
+        </Link>
+      </header>
 
-      {/* ─── Main Content ─── */}
-      <div className="main-content">
-        <div className="page-header">
+      <main className="max-w-6xl w-full mx-auto px-gutter-md md:px-gutter-lg py-gutter-lg flex-1 flex flex-col gap-gutter-lg">
+        <section className="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md border-b-2 border-border-ink pb-gutter-lg">
           <div>
-            <h1>Candidate Workspace</h1>
-            <p>Upload, parse, and benchmark your resumes against corporate ATS standards.</p>
+            <h1 className="font-display text-display-md-mobile md:text-display-md text-ink-primary">Your work, your versions.</h1>
+            <p className="font-body text-body-lg text-secondary-text mt-1">Every version tells a part of your professional story.</p>
           </div>
+          <Link href="/" className="inline-flex items-center gap-gutter-xs px-gutter-md py-2.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm self-start md:self-auto hover:opacity-90"><span className="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add new resume</Link>
+        </section>
 
-          <div style={{ display: 'flex', gap: 10 }}>
-            <Link href="/builder" className="btn btn-secondary btn-sm">
-              <Plus size={14} /> Build resume
-            </Link>
-            <button className="btn btn-secondary btn-sm" onClick={handleSeedDemoData} disabled={uploading}>
-              <Sparkles size={14} style={{ color: 'var(--accent-primary)' }} />
-              Load Sample Resume
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-              <Upload size={14} />
-              Upload Document
-            </button>
-            <input
-              type="file"
-              ref={fileInputRef}
-              style={{ display: 'none' }}
-              accept=".pdf,.docx,.txt"
-              onChange={(e) => handleUpload(e.target.files[0])}
-            />
+        {/* Search & sort */}
+        <section className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-gutter-md">
+          <div className="relative flex-1 max-w-md">
+            <label htmlFor="search-resumes" className="sr-only">Search resumes</label>
+            <input id="search-resumes" type="search" placeholder="Search by filename..."
+              className="w-full rounded-sm border-2 border-border-ink bg-white-panel px-gutter-md py-2 font-body text-body-md text-ink-primary placeholder:text-secondary-text focus:border-ink-primary focus:ring-0"
+              value={searchQuery} onChange={e=>setSearchQuery(e.target.value)}/>
           </div>
-        </div>
-
-        {/* ─── Summary Analytics Cards ─── */}
-        <div className="grid-3" style={{ marginBottom: 24 }}>
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Resumes Ingested
-              </span>
-              <FileText size={18} style={{ color: 'var(--accent-primary)' }} />
-            </div>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800 }}>{totalAnalyzed}</div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
-              Active versions tracked
-            </div>
+          <div className="flex items-center gap-gutter-sm">
+            <label htmlFor="sort-resumes" className="font-label text-label-sm text-secondary-text">Sort:</label>
+            <select id="sort-resumes" value={sortBy} onChange={e=>setSortBy(e.target.value)}
+              className="appearance-none rounded-sm border-2 border-border-ink bg-white-panel px-gutter-sm py-2 font-label text-label-sm text-ink-primary focus:ring-0">
+              <option value="updated">Last updated</option>
+              <option value="name">Filename (A–Z)</option>
+              <option value="version">Version count</option>
+            </select>
           </div>
+        </section>
 
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Average ATS Score
-              </span>
-              <TrendingUp size={18} style={{ color: 'var(--success)' }} />
+        {/* Recent version activity */}
+        {activity.length>0 && (
+          <section className="bg-white-panel border-2 border-border-ink rounded-md offset-shadow-sm p-gutter-md flex flex-col gap-gutter-sm">
+            <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <span className="font-label text-label-sm uppercase text-secondary-text">Recent Version Activity</span>
+              <span className="font-mono text-label-sm text-ink-primary tabular-nums">{activity.length} recent</span>
             </div>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: avgScore >= 70 ? 'var(--success)' : 'var(--text-display)' }}>
-              {avgScore > 0 ? `${avgScore}%` : '—'}
-            </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
-              Across all uploaded drafts
-            </div>
-          </div>
-
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                Top Benchmark Score
-              </span>
-              <Sparkles size={18} style={{ color: 'var(--accent-secondary)' }} />
-            </div>
-            <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--accent-primary)' }}>
-              {topScore > 0 ? `${topScore}%` : '—'}
-            </div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: 4 }}>
-              Highest scoring version
-            </div>
-          </div>
-        </div>
-
-        {/* ─── Drag & Drop Upload Zone ─── */}
-        <div
-          className={`upload-zone ${dragOver ? 'drag-over' : ''}`}
-          style={{ marginBottom: 28 }}
-          onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          {uploading ? (
-            <>
-              <Loader2 size={36} className="spinner" style={{ color: 'var(--accent-primary)' }} />
-              <div style={{ fontWeight: 700, fontSize: '1rem' }}>Parsing document structure with NLP...</div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Extracting text, sections, and bullet items</div>
-            </>
-          ) : (
-            <>
-              <div className="upload-zone-icon">
-                <FileUp size={28} />
-              </div>
-              <div>
-                <div style={{ fontWeight: 800, fontSize: '1.05rem', marginBottom: 4 }}>
-                  Drop your resume here, or <span style={{ color: 'var(--accent-primary)', textDecoration: 'underline' }}>browse</span>
-                </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                  Supports PDF, DOCX, and TXT files up to 10MB • 100% Free Analysis
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-
-        {/* ─── Resumes List Section ─── */}
-        <div className="card">
-          <div className="card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
-            <h2 className="card-title" style={{ fontSize: '1.1rem' }}>
-              Your Uploaded Resumes ({filteredResumes.length})
-            </h2>
-
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <div style={{ position: 'relative' }}>
-                <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-                <input
-                  type="text"
-                  placeholder="Filter resumes..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="input"
-                  style={{ paddingLeft: 30, paddingRight: 10, width: 180, fontSize: '0.8rem', height: 32 }}
-                />
-              </div>
-
-              <select
-                className="select"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
-                style={{ width: 130, fontSize: '0.8rem', height: 32, padding: '4px 8px' }}
-              >
-                <option value="newest">Newest First</option>
-                <option value="oldest">Oldest First</option>
-                <option value="score-high">Highest Score</option>
-              </select>
-            </div>
-          </div>
-
-          {loading ? (
-            <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
-              <Loader2 size={24} className="spinner" style={{ margin: '0 auto 8px' }} />
-              <p style={{ fontSize: '0.85rem' }}>Loading workspace documents...</p>
-            </div>
-          ) : loadError ? (
-            <div style={{ textAlign: 'center', padding: '48px 0', color: 'var(--danger-text)' }}>
-              <p style={{ fontWeight: 700, marginBottom: 12 }}>{loadError}</p>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={fetchResumes}>Try again</button>
-            </div>
-          ) : filteredResumes.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '48px 0', color: 'var(--text-muted)' }}>
-              <FileText size={36} style={{ margin: '0 auto 12px', opacity: 0.4 }} />
-              <p style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text-display)', marginBottom: 4 }}>
-                {searchQuery ? 'No resumes match your search' : 'No resumes in your workspace yet'}
-              </p>
-              <p style={{ fontSize: '0.825rem', marginBottom: 16 }}>
-                Upload a document or click &quot;Load Sample Resume&quot; above to start auditing.
-              </p>
-            </div>
-          ) : (
-            <div>
-              {filteredResumes.map((resume) => {
-                const score = getResumeScore(resume);
-
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-sm pt-1">
+              {activity.map(a=>{
+                const score = a.overallScore!=null ? Math.round(a.overallScore) : null;
+                const sq = score==null ? 'bg-light-grey'
+                  : score>=80 ? 'bg-success'
+                  : score>=60 ? 'bg-yellow-accent'
+                  : 'bg-orange-accent';
                 return (
-                  <div
-                    key={resume.id}
-                    className="resume-list-item"
-                    onClick={() => router.push(`/resume/${resume.id}`)}
-                  >
-                    <div style={{ flexShrink: 0 }}>
-                      {score !== null ? (
-                        <ScoreCircle score={score} size={48} strokeWidth={4} />
-                      ) : (
-                        <div style={{ width: 48, height: 48, borderRadius: '50%', background: 'var(--bg-subtle)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '0.75rem', fontWeight: 700 }}>
-                          Pending
-                        </div>
-                      )}
+                  <div key={a.id} className="border border-border-ink rounded-sm bg-warm-bg p-gutter-sm flex flex-col gap-1">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-label-sm text-ink-primary tabular-nums">
+                        <span className={'w-2.5 h-2.5 rounded-sm border border-border-ink inline-block '+sq} aria-hidden="true"/>
+                        {fmtDateShort(a.createdAt)}
+                      </span>
+                      <span className="font-mono text-label-sm text-secondary-text tabular-nums">{score!=null?score+'%':(a.status||'—')}</span>
                     </div>
-
-                    <div className="resume-info">
-                      <div className="resume-name">
-                        {resume.label || resume.fileName || 'Untitled Resume'}
-                      </div>
-                      <div className="resume-meta">
-                        <Clock size={12} />
-                        <span>Uploaded {new Date(resume.createdAt).toLocaleDateString()}</span>
-                        <span>•</span>
-                        <span>Version {resume.version || 1}</span>
-                        {resume.filePath && (
-                          <>
-                            <span>•</span>
-                            <span style={{ textTransform: 'uppercase' }}>
-                              {resume.filePath.split('.').pop()}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <button
-                        className="btn btn-secondary btn-sm"
-                        onClick={(e) => { e.stopPropagation(); router.push(`/resume/${resume.id}`); }}
-                      >
-                        View Audit Report
-                        <ChevronRight size={14} />
-                      </button>
-
-                      <button
-                        className="btn btn-ghost btn-sm"
-                        onClick={(e) => handleDeleteResume(e, resume.id)}
-                        style={{ color: 'var(--danger-text)', padding: 6 }}
-                        title="Delete resume"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
+                    <p className="font-body text-body-sm text-ink-primary truncate">{a.resumeName||'Untitled Resume'}</p>
+                    <span className="font-label text-label-sm text-secondary-text truncate">{a.jobTitle?('Targeted: '+a.jobTitle):(a.status==='completed'?'Analysis completed':'Analysis '+(a.status||''))}</span>
                   </div>
                 );
               })}
             </div>
-          )}
-        </div>
-
-        {/* ─── Target Roles (Job Descriptions) Modal ─── */}
-        {showJDModal && (
-          <div className="modal-overlay" onClick={() => setShowJDModal(false)}>
-            <div className="modal" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header">
-                <div>
-                  <h3 style={{ fontSize: '1.2rem', fontWeight: 800 }}>Target Job Descriptions</h3>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-                    Save target job descriptions to run custom semantic match analyses and generate tailored drafts.
-                  </p>
-                </div>
-                <button className="btn btn-ghost btn-sm" onClick={() => setShowJDModal(false)}>
-                  <X size={18} />
-                </button>
-              </div>
-
-              {/* Form to Add New JD */}
-              <form onSubmit={handleCreateJD} style={{ marginBottom: 24, padding: 16, background: 'var(--bg-subtle)', borderRadius: 'var(--radius-lg)' }}>
-                <div style={{ fontWeight: 700, fontSize: '0.875rem', marginBottom: 12 }}>
-                  Add New Target Role
-                </div>
-                <div className="grid-2" style={{ marginBottom: 12 }}>
-                  <div>
-                    <label className="form-label">Job Title *</label>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="e.g. Senior Software Engineer"
-                      value={newJdTitle}
-                      onChange={(e) => setNewJdTitle(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="form-label">Company Name</label>
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="e.g. Stripe, Airbnb"
-                      value={newJdCompany}
-                      onChange={(e) => setNewJdCompany(e.target.value)}
-                    />
-                  </div>
-                </div>
-
-                <div className="form-group" style={{ marginBottom: 14 }}>
-                  <label className="form-label">Full Job Description Text *</label>
-                  <textarea
-                    rows={4}
-                    className="textarea"
-                    placeholder="Paste the full job posting requirements, qualifications, and role description..."
-                    value={newJdText}
-                    onChange={(e) => setNewJdText(e.target.value)}
-                    required
-                  />
-                </div>
-
-                <button type="submit" className="btn btn-primary btn-sm" disabled={savingJd}>
-                  {savingJd ? <><Loader2 size={14} className="spinner" /> Saving...</> : <><Plus size={14} /> Save Target Role</>}
-                </button>
-              </form>
-
-              {/* Existing JDs */}
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '0.875rem', marginBottom: 10 }}>
-                  Saved Roles ({jds.length})
-                </div>
-                {jds.length === 0 ? (
-                  <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center', padding: 20 }}>
-                    No target roles saved yet. Add one above to enable semantic matching.
-                  </p>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {jds.map(jd => (
-                      <div key={jd.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: 'var(--radius-md)' }}>
-                        <div>
-                          <div style={{ fontWeight: 750, fontSize: '0.875rem' }}>{jd.title}</div>
-                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{jd.company || 'Unknown Company'}</div>
-                        </div>
-                        <button
-                          className="btn btn-ghost btn-sm"
-                          onClick={(e) => handleDeleteJD(e, jd.id)}
-                          style={{ color: 'var(--danger-text)' }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          </section>
         )}
-      </div>
+
+        {/* Cards grid */}
+        {loading ? (
+          <p className="text-center py-12 text-secondary-text font-body text-body-md"><Loader2 size={22} className="animate-spin inline mr-2"/>Loading your resumes…</p>
+        ) : loadError ? (
+          <div className="text-center py-12">
+            <p className="font-body text-body-md text-on-error-container mb-3">{loadError}</p>
+            <button type="button" onClick={fetchResumes} className="px-gutter-md py-2 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm">Try again</button>
+          </div>
+        ) : filtered.length===0 ? (
+          <div className="bg-white-panel border-2 border-dashed border-border-ink rounded-md p-gutter-xl text-center flex flex-col items-center gap-gutter-sm">
+            <FileUp size={28} className="text-secondary-text"/>
+            <p className="font-headline text-title-md text-ink-primary">{searchQuery?'No resumes match your search':'No resumes yet'}</p>
+            <p className="font-body text-body-sm text-secondary-text">Upload a PDF, DOCX or TXT from the review desk to get started.</p>
+            <Link href="/" className="px-gutter-md py-2 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm">Open review desk</Link>
+          </div>
+        ) : (
+          <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-lg items-stretch">
+            {filtered.map((r,cardIdx)=>{
+              const vCount = verCounts[r.id];
+              const lastAnalysis = activity.find(a => (a.resumeName||'') === (r.fileName||r.label||''));
+              const lastActivity = lastAnalysis
+                ? (lastAnalysis.overallScore!=null ? `Analysis score ${Math.round(lastAnalysis.overallScore)}%` : (lastAnalysis.status==='completed'?'Analysis completed':'Analysis '+(lastAnalysis.status||'')))
+                : `Saved ${fmtDate(r.createdAt)}`;
+              return (
+                <article key={r.id} className="bg-white-panel border-2 border-border-ink rounded-md offset-shadow p-gutter-lg flex flex-col justify-between gap-gutter-md">
+                  <div className="flex items-start justify-between gap-gutter-sm">
+                    <div className="flex items-center gap-gutter-sm min-w-0">
+                      <span className={['w-10 h-10 shrink-0 rounded-sm bg-orange-accent text-ink-primary border border-border-ink flex items-center justify-center','w-10 h-10 shrink-0 rounded-sm bg-yellow-accent text-ink-primary border border-border-ink flex items-center justify-center','w-10 h-10 shrink-0 rounded-sm bg-lavender-accent text-white-panel border border-border-ink flex items-center justify-center'][cardIdx%3]}>
+                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">description</span>
+                      </span>
+                      <div className="min-w-0">
+                        <h2 className="font-headline text-title-md text-ink-primary truncate">{r.fileName||r.label||'Untitled Resume'}</h2>
+                        <p className="font-label text-label-sm text-secondary-text">Updated {fmtDate(r.createdAt)}</p>
+                      </div>
+                    </div>
+                    <button type="button" aria-label="Open options and version history" onClick={()=>openVersions(r)} className="w-8 h-8 rounded-sm border border-border-ink bg-light-grey flex items-center justify-center hover:bg-yellow-container"><span className="material-symbols-outlined text-[18px]" aria-hidden="true">more_vert</span></button>
+                  </div>
+                  <div className="border-t border-b border-light-outline-variant py-gutter-sm flex flex-col gap-1">
+                    <div className="flex justify-between font-label text-label-sm">
+                      <span className="text-secondary-text">Current version</span>
+                      <span className="text-ink-primary">v{r.version||1}{vCount!=null ? ` · ${vCount} saved version${vCount===1?'':'s'}` : ''}</span>
+                    </div>
+                    <div className="flex justify-between font-body text-body-sm">
+                      <span className="text-secondary-text">Last activity</span>
+                      <span className="text-ink-primary truncate pl-2 text-right">{lastActivity}</span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-gutter-xs">
+                    <button type="button" onClick={()=>router.push(`/?resume=${r.id}`)} className="px-gutter-md py-1.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm hover:opacity-90">Open</button>
+                    <div className="flex items-center gap-gutter-xs">
+                      <button type="button" onClick={()=>openVersions(r)} className="px-2.5 py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm hover:bg-light-grey">Versions</button>
+                      <button type="button" onClick={()=>doExport(r.id,'pdf')} className="px-2.5 py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm hover:bg-light-grey">Export</button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </section>
+        )}
+      </main>
+
+      {/* Version history drawer */}
+      {drawer && (
+        <div className="fixed inset-0 z-40 bg-ink-primary/40 flex justify-end" onClick={()=>setDrawer(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="drawer-title"
+            className="w-full max-w-lg bg-white-panel border-l-2 border-border-ink p-gutter-lg flex flex-col gap-gutter-lg overflow-y-auto"
+            onClick={e=>e.stopPropagation()}>
+            <div className="flex items-center justify-between border-b-2 border-border-ink pb-gutter-md">
+              <div>
+                <span className="font-label text-label-sm uppercase text-secondary-text">Internal Version History</span>
+                <h2 id="drawer-title" className="font-headline text-headline-md text-ink-primary truncate">{drawer.resume.fileName}</h2>
+              </div>
+              <button type="button" aria-label="Close version history" onClick={()=>setDrawer(null)} className="w-9 h-9 rounded-sm border border-border-ink bg-light-grey flex items-center justify-center"><X size={18}/></button>
+            </div>
+            {drawer.versions===null ? (
+              <p className="font-body text-body-sm text-secondary-text"><Loader2 size={16} className="animate-spin inline mr-2"/>Loading versions…</p>
+            ) : drawer.versions.length===0 ? (
+              <p className="font-body text-body-sm text-secondary-text">No versions found.</p>
+            ) : (
+              <>
+              {(() => {
+                const pts = (drawer.versions||[])
+                  .filter(v=>v.latestScore!=null)
+                  .map(v=>({v:+v.version||0, s:Math.min(100,Math.max(0,+v.latestScore))}))
+                  .sort((a,b)=>a.v-b.v);
+                if(pts.length<2) return null;
+                const W2=280,H2=56,P2=8,baseY=H2-P2-14;
+                const xAt = i => P2 + i*(W2-2*P2)/Math.max(1,pts.length-1);
+                const yAt = s => baseY - (s/100)*(H2-2*P2-14);
+                const last = pts.length-1;
+                const delta = pts[last].s - pts[0].s;
+                return (
+                  <div className="border-2 border-border-ink rounded-md p-gutter-md bg-warm-bg flex flex-col gap-gutter-xs">
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <span className="font-label text-label-sm uppercase text-ink-primary">5-Axis Score Trajectory</span>
+                      <span className={`font-mono text-label-sm px-2 py-0.5 rounded-sm border ${delta>=0?'text-on-success-container bg-success-container border-success':'text-on-error-container bg-error-container border-error'}`}>{delta>=0?'+':''}{Math.round(delta)} pts (v{pts[0].v} → v{pts[last].v})</span>
+                    </div>
+                    <svg viewBox="0 0 280 56" className="w-full h-14" role="img" aria-label={`Analysis score across versions, ${Math.round(pts[0].s)} in v${pts[0].v} to ${Math.round(pts[last].s)} in v${pts[last].v}`}>
+                      <line x1="20" y1="42" x2="260" y2="42" stroke="#D4D4D0" strokeWidth="1" strokeDasharray="3 3"/>
+                      <polyline points={pts.map((p,i)=>`${xAt(i).toFixed(1)},${yAt(p.s).toFixed(1)}`).join(' ')} fill="none" stroke="#181818" strokeWidth="2.5"/>
+                      {pts.map((p,i)=>(<g key={i}>
+                        <circle cx={xAt(i)} cy={yAt(p.s)} r={i===last?5:4} fill={i===last?'#39845B':'#F4D45E'} stroke="#181818" strokeWidth="1.5"/>
+                        <text x={xAt(i)} y="54" textAnchor={i===last?'end':'middle'} fontFamily="IBM Plex Mono, monospace" fontSize="9" fontWeight={i===last?700:400} fill={i===last?'#1E5236':'#737373'}>{'v'+p.v+' · '+Math.round(p.s)}</text>
+                      </g>))}
+                    </svg>
+                  </div>
+                );
+              })()}
+              <ol className="flex flex-col gap-gutter-md">
+                {drawer.versions.map(v=>{
+                  const isCurrent = v.id===drawer.resume.id;
+                  const hasPrev = drawer.versions.some(p=>+p.version===+v.version-1);
+                  return (
+                    <li key={v.id} className={isCurrent
+                      ? 'border-2 border-border-ink rounded-md p-gutter-md bg-warm-bg flex flex-col gap-gutter-xs'
+                      : 'border border-border-ink rounded-md p-gutter-md bg-white-panel flex flex-col gap-gutter-xs'}>
+                      <div className="flex items-center justify-between gap-gutter-sm">
+                        <span className="font-label text-label-lg text-ink-primary">v{v.version}{isCurrent && <span className="ml-2 font-label text-label-sm text-on-success-container">(Current)</span>}</span>
+                        <span className="font-label text-label-sm text-secondary-text">{fmtDate(v.createdAt)}</span>
+                      </div>
+                      <p className="font-body text-body-sm text-secondary-text">
+                        {v.latestScore!=null ? `Analysis score ${Math.round(v.latestScore)}%` : `Saved ${fmtDate(v.createdAt)}`}
+                      </p>
+                      <div className="flex flex-wrap gap-gutter-sm pt-1">
+                        {hasPrev && (
+                          <button type="button" onClick={()=>{const p=drawer.versions.find(p=>+p.version===+v.version-1);compareVersions(p,v);}} aria-expanded={!!diff} className="px-2.5 py-1 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm hover:bg-yellow-container">
+                            {isCurrent ? `Compare with v${+v.version-1}` : 'Compare'}
+                          </button>
+                        )}
+                        {isCurrent ? (
+                          <button type="button" onClick={()=>document.getElementById('export-format-panel')?.scrollIntoView({block:'nearest'})} className="px-2.5 py-1 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm">Export</button>
+                        ) : (
+                          <button type="button" onClick={()=>router.push(`/?resume=${v.id}`)} className="px-2.5 py-1 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm">Reopen</button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+              {diff && (
+                <section aria-label={`Version diff ${diff.aLabel} to ${diff.bLabel}`} className="border-2 border-border-ink rounded-md p-gutter-md bg-warm-bg flex flex-col gap-gutter-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="font-label text-label-sm uppercase text-ink-primary">Diff: {diff.aLabel} → {diff.bLabel}</span>
+                    <button type="button" onClick={()=>setDiff(null)} className="font-label text-label-sm text-secondary-text underline">Hide</button>
+                  </div>
+                  {diff.loading ? (
+                    <p className="font-body text-body-sm text-secondary-text"><Loader2 size={14} className="animate-spin inline mr-2"/>Loading versions…</p>
+                  ) : !diff.removed.length && !diff.added.length ? (
+                    <p className="font-body text-body-sm text-secondary-text">No text changes detected between versions.</p>
+                  ) : (
+                    <>
+                      {diff.removed.length>0 && (
+                        <div className="border border-error bg-error-container text-on-error-container rounded-sm p-gutter-sm">
+                          <span className="font-label text-label-sm uppercase block mb-1">− {diff.aLabel} Removed</span>
+                          {diff.removed.slice(0,6).map((l,i)=><p key={i} className="font-body text-body-sm">{l.slice(0,160)}</p>)}
+                        </div>
+                      )}
+                      {diff.added.length>0 && (
+                        <div className="border border-success bg-success-container text-on-success-container rounded-sm p-gutter-sm">
+                          <span className="font-label text-label-sm uppercase block mb-1">+ {diff.bLabel} Accepted</span>
+                          {diff.added.slice(0,6).map((l,i)=><p key={i} className="font-body text-body-sm">{l.slice(0,160)}</p>)}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </section>
+              )}
+              {/* Export format picker */}
+              <section id="export-format-panel" className="border-2 border-border-ink rounded-md p-gutter-md bg-white-panel flex flex-col gap-gutter-sm">
+                <div className="flex items-center justify-between">
+                  <span className="font-label text-label-sm uppercase text-ink-primary">Export Format</span>
+                  <span className="font-label text-label-sm text-on-success-container">{exportMsg}</span>
+                </div>
+                <div className="grid grid-cols-2 gap-gutter-sm">
+                  <button type="button" onClick={()=>{setExportMsg('');doExport(drawer.resume.id,'pdf').then(()=>setExportMsg('PDF ready'));}} className="px-gutter-md py-2 rounded-sm bg-yellow-container border border-border-ink font-label text-label-sm text-on-yellow-container hover:bg-yellow-accent">Download PDF</button>
+                  <button type="button" onClick={()=>{setExportMsg('');doExport(drawer.resume.id,'docx').then(()=>setExportMsg('DOCX ready'));}} className="px-gutter-md py-2 rounded-sm bg-light-grey border border-border-ink font-label text-label-sm text-ink-primary hover:bg-yellow-container">Download DOCX</button>
+                </div>
+              </section>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Mobile bottom nav */}
+      <nav aria-label="Mobile navigation" className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white-panel border-t-2 border-border-ink h-16 px-gutter-lg flex items-center justify-around">
+        <Link href="/" className="flex flex-col items-center gap-0.5 text-secondary-text"><span className="material-symbols-outlined text-[22px]" aria-hidden="true">home</span><span className="font-label text-label-sm">Home</span></Link>
+        <span aria-current="page" className="flex flex-col items-center gap-0.5 text-ink-primary"><span className="material-symbols-outlined text-[22px]" aria-hidden="true">folder</span><span className="font-label text-label-sm">My Resumes</span></span>
+      </nav>
     </div>
   );
 }

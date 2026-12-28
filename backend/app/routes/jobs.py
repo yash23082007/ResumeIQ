@@ -9,8 +9,11 @@ from typing import Optional, List
 
 from ..database import get_db, User, JobDescription, Resume
 from ..middleware.auth import get_current_user
-from ..services.external.matching import semantic_match_score
+from ..services.external.matching import role_match_score
 from ..services.external.cover_letter import generate_cover_letter
+
+from ..limiter import limiter
+from fastapi import Request, Response
 
 router = APIRouter(prefix="", tags=["Job Descriptions"])
 
@@ -19,7 +22,6 @@ class CreateJDRequest(BaseModel):
     company: Optional[str] = None
     rawText: str
 
-@router.post("/job-descriptions", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/job-descriptions", status_code=status.HTTP_201_CREATED)
 def create_job_description(
     payload: CreateJDRequest,
@@ -49,7 +51,6 @@ def create_job_description(
         "createdAt": jd.createdAt.isoformat() if jd.createdAt else None,
     }
 
-@router.get("/job-descriptions")
 @router.get("/v1/job-descriptions")
 def list_job_descriptions(
     user: User = Depends(get_current_user),
@@ -72,7 +73,6 @@ def list_job_descriptions(
         for j in jds
     ]
 
-@router.delete("/job-descriptions/{jd_id}")
 @router.delete("/v1/job-descriptions/{jd_id}")
 def delete_job_description(
     jd_id: str,
@@ -88,9 +88,9 @@ def delete_job_description(
 
     return {"message": "Job description deleted successfully", "id": jd_id}
 
-@router.post("/resumes/{resume_id}/match/{jd_id}")
 @router.post("/v1/resumes/{resume_id}/match/{jd_id}")
-def match_resume_to_jd(
+@limiter.limit("10/minute")
+def match_resume_to_jd(request: Request, response: Response,
     resume_id: str,
     jd_id: str,
     user: User = Depends(get_current_user),
@@ -105,11 +105,11 @@ def match_resume_to_jd(
             detail="Resume or job description not found."
         )
 
-    return semantic_match_score(resume.rawText, jd.rawText)
+    return role_match_score(resume.rawText, jd.rawText)
 
-@router.post("/resumes/{resume_id}/cover-letter/{jd_id}")
 @router.post("/v1/resumes/{resume_id}/cover-letter/{jd_id}")
-def create_cover_letter(
+@limiter.limit("10/minute")
+def create_cover_letter(request: Request, response: Response,
     resume_id: str,
     jd_id: str,
     user: User = Depends(get_current_user),

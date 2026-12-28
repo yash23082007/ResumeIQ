@@ -119,6 +119,7 @@ def clear_auth_cookie(response):
     response.delete_cookie(
         key="resumeiq_session",
         path="/",
+        secure=settings.is_prod,
         httponly=True,
         samesite="none" if settings.is_prod else "lax",
     )

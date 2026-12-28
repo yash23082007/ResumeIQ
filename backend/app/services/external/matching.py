@@ -69,7 +69,7 @@ def _build_request(resume_text: str, jd_text: str) -> ChatRequest:
     )
 
 
-def semantic_match_score(resume_text: str, jd_text: str) -> Dict[str, Any]:
+def role_match_score(resume_text: str, jd_text: str) -> Dict[str, Any]:
     """Return an LLM-based fit assessment (not a hiring predictor)."""
     if not resume_text or not resume_text.strip():
         raise ProviderUnavailableError("Resume text is empty.")

@@ -1,319 +1,132 @@
 # ResumeIQ
 
-> Deterministic Semantic Resume Analyzer, ATS Simulator, and Career Intelligence Platform built with **Python FastAPI**, **Next.js**, local ML/NLP engines, and optional server-side **Groq** assistance.
+ResumeIQ helps you review a resume, decide which edits to keep, and practice for an interview. The React interface runs on Next.js. FastAPI handles accounts, document parsing, external provider requests, and revision history.
 
-**Deployment status:** ResumeIQ is deployed as a production MVP/public beta:
+**No model runs in the browser or on the application server.** All feedback comes from free-tier external APIs — Groq first, then Google Gemini, then OpenRouter — or a Groq key you supply yourself (BYOK). You can upload, correct, and export a resume without any API key.
 
-- Frontend: <https://resume-iq-sigma-rouge.vercel.app/>
-- Backend: <https://resumeiq-y0pc.onrender.com/>
-- Backend readiness: `/api/health/ready`
-- Supported uploads: PDF, DOCX, and TXT up to 10 MB
+| Mode | What you get | What the server checks |
+| --- | --- | --- |
+| Roast My Resume | A ranked review with a filter for each severity and a link back to each passage | Each quote occurs verbatim in the submitted text |
+| Improve My Resume | Before-and-after edits you can accept or reject individually | Each replacement has a unique source span, avoids overlaps, and passes the numeric claim check |
+| AI Interview | Five to eight questions with competency tags, then feedback on each answer | Question evidence occurs in the resume or job description and quoted answer evidence occurs in your answer |
 
-The application has been validated with a controlled batch of 105 synthetic resumes: 105/105 uploads, analyses, listings, and deletions completed successfully. This is a functional scale smoke test, not a capacity or enterprise SLA guarantee.
+## Try it locally
 
-[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python&logoColor=white)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
-[![Next.js](https://img.shields.io/badge/Next.js-16.3-000000?style=flat-square&logo=next.js&logoColor=white)](https://nextjs.org)
-[![Scikit-Learn](https://img.shields.io/badge/ML-Scikit--Learn%20TF--IDF-F7931E?style=flat-square&logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
-[![Tests](https://img.shields.io/badge/Tests-9%20Passed-success?style=flat-square)](backend/tests/test_backend.py)
-[![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
+Use Python 3.11+ and Node.js 22 or 24. Run the commands from the repository root. The examples use PowerShell.
 
----
+### 1. Start the API
 
-## Table of Contents
-
-- [Overview](#overview)
-- [System Architecture](#system-architecture)
-- [Industrial Precision Design System](#industrial-precision-design-system)
-- [Key Features & Local ML/DL Pipeline](#key-features--local-mldl-pipeline)
-- [Quick Start Guide](#quick-start-guide)
-- [Running Automated Tests](#running-automated-tests)
-- [REST API Reference & Interactive Docs](#rest-api-reference--interactive-docs)
-- [Environment Configuration](#environment-configuration)
-- [License](#license)
-
----
-
-## Overview
-
-**ResumeIQ** combines a high-performance **Python FastAPI** service with standalone local ML/NLP engines and optional server-side Groq assistance for concise tailoring guidance.
-
-### Why Python FastAPI + Local ML/DL?
-1. **Local-first processing**: The app works without an AI key and uses Groq only for optional, server-side tailoring guidance when configured.
-2. **Instant Response Times**: Local TF-IDF vectors, regex AST, and heuristic models execute in `<45ms`.
-3. **Reproducible & Explainable**: Deterministic scoring and clear diagnostic recommendations without probabilistic hallucinations or token limits.
-4. **Data Privacy**: Your resume documents and candidate data never leave your server.
-
----
-
-## System Architecture
-
-```mermaid
-flowchart TB
-    subgraph Client ["Frontend (Next.js 16 App Router)"]
-        UI["Landing, Dashboard, Workspace, ATS Lab, Builder"]
-        Radar["Recharts Radar & Visual Attention Heatmap"]
-        ApiClient["Axios API Client + Cookie Auth"]
-    end
-
-    subgraph Backend ["Python FastAPI Backend (Port 8000)"]
-        FastAPI["FastAPI App (ASGI / Uvicorn)"]
-        AuthM["JWT & Bcrypt Cookie Middleware"]
-        DocParser["Multi-Format Parser (PDF / DOCX / TXT)"]
-        DB["SQLAlchemy (SQLite / PostgreSQL)"]
-    end
-
-    subgraph MLLayer ["Local ML / DL & NLP Engines (Zero API Keys)"]
-        TFIDF["Scikit-Learn TF-IDF & Cosine Similarity"]
-        STAREngine["STAR-Method Rewrite Synthesizer"]
-        IntPredictor["Interview Question Prediction Engine"]
-        CoverGen["Tailored Cover Letter Generator"]
-        TailorEngine["Resume Tailoring Engine (NLP Synthesis)"]
-        ATSSim["4-Platform ATS Simulator (Workday, Greenhouse, Taleo, iCIMS)"]
-        VerbScorer["Action Verb Tiering & Metric Quantifier"]
-        Readability["Flesch-Kincaid & Buzzword Detector"]
-        HeatmapModel["Recruiter F-Pattern Attention Model"]
-    end
-
-    Client -->|HTTP / JSON Requests| Backend
-    FastAPI --> AuthM
-    FastAPI --> DocParser
-    FastAPI --> MLLayer
-    FastAPI --> DB
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements.txt
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
----
+Set `JWT_SECRET` in the root `.env` to the generated value. For feedback, add a free-tier `GROQ_API_KEY` (or `GEMINI_API_KEY` / `OPENROUTER_API_KEY`) or enter a personal Groq key in **Provider settings** in the browser. Keep keys out of source control.
 
-## Industrial Precision Design System
+For a fresh database, run the following commands. For an existing database, read [Upgrading](#upgrading) first.
 
-ResumeIQ features a custom-built, unique **Industrial Precision** light theme that strips away the generic "AI-wrapper SaaS" aesthetic in favor of a stark, brutalist diagnostic interface.
-- **Typography**: Uses `Archivo` and `IBM Plex Mono` for a command-line/diagnostic tool look.
-- **Aesthetic**: `0px` border radii, stark white (`#ffffff`) and off-white (`#f8fafc`) backgrounds, with high-contrast **Blueprint Blue** (`#0033FF`) and **Safety Orange** (`#FF5500`) accents.
-- **Layout**: Architectural grid background, thick 2px solid borders, and brutalist offset shadows.
-
----
-
-## Key Features & Local ML/DL Pipeline
-
-### 1. 5-Axis Deterministic Composite Scoring
-- **Content Impact (30%)**: Classified action verb strength (*Spearheaded*, *Architected* vs *Assisted*, *Helped*) and quantified metrics (%, $, volume, user counts).
-- **ATS Compatibility (25%)**: Evaluates multi-column tables, images, header/footer contact traps, and standard section titles.
-- **Keyword Relevance (20%)**: Target Job Description skill overlap and technical alias expansion.
-- **Formatting (15%)**: Page count, word count density, bullet structure.
-- **Readability (10%)**: Flesch Reading Ease and Flesch-Kincaid Grade level.
-
-### 2. Local ML TF-IDF Semantic Matching
-- Employs **Scikit-Learn's `TfidfVectorizer`** (sublinear TF, 1-2 n-grams) combined with cosine similarity.
-- Expands technical domain aliases (`k8s` -> `kubernetes`, `ts` -> `typescript`).
-
-### 3. STAR-Format Rewrite Engine
-- Classifies passive or weak bullet points and automatically generates Situation-Task-Action-Result (STAR) rewrites with strong action verbs.
-
-### 4. Resume Tailoring Engine (Local NLP Synthesis)
-- Suggests specific modifications to align candidate resumes with a target job description.
-- Automatically generates recommendations for keyword inclusions, section reordering, and bullet refinements.
-- Ensures 100% offline alignment with target requirements to boost ATS scores without generic AI buzzwords.
-
-### 5. Multi-Platform ATS Parser Simulator
-Simulates parsing across major enterprise Applicant Tracking Systems:
-- **Workday**: Multi-column text scrambling, PDF header/footer traps.
-- **Greenhouse**: Section header validation, date formatting.
-- **Taleo**: Floating text boxes, table scrambling, font compatibility.
-- **iCIMS**: Delimiter formatting, tabular alignments.
-
----
-
-## Core Upgrades & Features
-
-### Parsing and analysis capabilities
-- **Multi-Column & Canva PDF Parsing**: Advanced spatial layout recognition to prevent column merging during extraction.
-- **Date Format Normalization**: Standardized temporal data parsing (e.g., Aug 2023, 08/2023) for flawless experience calculation.
-- **Tech-Stack False Positives**: Hardcoded exclusionary dictionary for developer terminology to prevent false grammar/typo penalties.
-
-### Architectural capabilities
-- **The "Greenhouse / Workday" Exact Simulator**: A dedicated engine simulating the exact extraction logic of Workday, Greenhouse, and Lever, based on open-source reverse-engineering.
-- **Client-Side Semantic Embeddings**: Transitioning to semantic meaning via Transformers.js in the frontend, maintaining 100% local privacy.
-- **Proof-of-Work Verification**: Cross-references technical claims with Codeforces ratings and GitHub repositories for a "Verified" UI badge.
-- **Standalone CLI Wrapper**: Extracting the scoring engine into a standalone Python CLI tool (`python -m resumeiq` / `deep_audit_qa.py`) for local CI/CD pipeline integration and batch resume auditing.
-
-### Product features
-- **The AI "Roast" Engine**: Server-Sent Events (SSE) streaming of a hyper-critical tech recruiter teardown based on parsed resume JSON.
-- **Invisible Keyword Detection**: Sniffs out "Ghost Text" (font < 4pt or background-matching text) to penalize ATS exploit attempts.
-- **Eye-Tracking Heatmap**: Visual F-pattern reading overlay proving to candidates where human reviewers will focus.
-
----
-
-## Quick Start Guide
-
-### 1. Docker Compose (Recommended)
-
-The easiest way to start both the Python FastAPI backend and the Next.js frontend is via Docker Compose:
-
-```bash
-docker-compose up --build
+```powershell
+python -m alembic -c backend/alembic.ini upgrade head
+python -m uvicorn backend.app.main:app --port 8000 --no-access-log
 ```
-- **Frontend**: [http://localhost:3000](http://localhost:3000)
-- **Backend API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
 
----
+Check [readiness](http://localhost:8000/api/v1/health/ready) and [provider status](http://localhost:8000/api/v1/providers). Interactive [API docs](http://localhost:8000/docs) are available in development.
 
-### 2. Manual Python FastAPI Backend Setup
+### 2. Start the web app
 
-```bash
-# Navigate to project root
-cd "ResumeIQ"
+In another terminal, run the following from the repository root.
 
-# Install Python requirements
-pip install -r backend/requirements.txt
-
-# Start FastAPI development server
-uvicorn backend.app.main:app --reload --port 8000
-```
-- **Interactive API Docs (Swagger UI)**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Health Check**: [http://localhost:8000/api/health](http://localhost:8000/api/health)
-
----
-
-### 3. Manual Next.js Frontend Setup
-
-```bash
-# Navigate to frontend directory
-cd frontend
-
-# Install dependencies
-npm install
-
-# Start Next.js development server
+```powershell
+Set-Location frontend
+npm ci
 npm run dev
 ```
-- **Frontend Application**: [http://localhost:3000](http://localhost:3000)
 
-### Production deployment
+Open [localhost:3000](http://localhost:3000). Choose [sample_resume.txt](sample_resume.txt) or drop a text-based PDF, DOCX, or UTF-8 TXT file onto the desk. Sign in or create a free account. Check the extracted text before choosing a mode and submitting it.
 
-The repository includes [render.yaml](render.yaml) for the FastAPI service and the frontend can be deployed to Vercel. Production configuration requires:
+### 3. Review and export
 
-- A unique `JWT_SECRET` with at least 32 characters.
-- At least one HTTPS origin in `CORS_ORIGINS`.
-- A writable persistent upload directory when `STORAGE_BACKEND=local`.
-- PostgreSQL (or another durable database) for multi-user deployments.
-- `GROQ_API_KEY` only when optional server-side Groq enhancements are desired.
+- The file limit is 10 MiB. The parser keeps up to 12,000 characters. Scanned images need a text layer. Check columns and page boundaries after extraction.
+- Saving corrections or applying accepted edits creates a new version. Use **My resumes** to reopen an earlier one.
+- Replace `[ADD REAL METRIC]` with a result you can substantiate. Check every claim yourself. Matching quotes and checking numbers cannot establish that a recommendation is true.
+- PDF, DOCX, and TXT exports follow the extracted text and section order. Fonts, columns, images, and page breaks can differ from the original. TXT preserves the saved text directly.
 
-In production, Swagger, ReDoc, and the raw OpenAPI schema are disabled. The API emits request IDs, security headers, HSTS, and rate-limit headers. Keep the Render database and persistent disk backed up; the current local-disk storage mode is appropriate for an MVP, not a multi-region or enterprise storage requirement.
+## Configuration
 
----
+The API reads the root `.env` and environment variables. Relative SQLite and upload paths resolve from the process working directory. Run migrations and the API from the same directory.
 
-## Running Automated Tests
+| Variable | Purpose |
+| --- | --- |
+| `APP_ENV`, `APP_DEBUG` | Set to `production` and `false` on Render |
+| `DATABASE_URL` | SQLite for development, PostgreSQL in production |
+| `JWT_SECRET`, `JWT_EXPIRATION_MINUTES` | Unique signing secret of at least 32 characters and session lifetime, default 1,440 minutes |
+| `CORS_ORIGINS` | Comma-separated trusted frontend origins, including scheme and port. Use HTTPS in production |
+| `STORAGE_BACKEND`, `UPLOAD_DIR` | `local` mirrors text to a development directory. `database` stores text in the existing resume row without a filesystem copy |
+| `GROQ_API_KEY`, `GROQ_MODEL` | Free account with `openai/gpt-oss-20b` or `openai/gpt-oss-120b` |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Free AI Studio key with `gemini-2.5-flash` (OpenAI-compatible endpoint) |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | Optional fallback using `openrouter/free` or a model ending in `:free` |
+| `GROQ_TIMEOUT_SECONDS` | HTTP timeout per provider attempt, default 30 seconds |
+| `AI_CACHE_ENABLED`, `AI_CACHE_TTL_SECONDS` | In-process response cache, enabled by default for 900 seconds |
+| `NEXT_PUBLIC_API_URL` | Optional frontend build variable for the API origin only, without `/api/v1`. Never put a secret here |
+| `BACKEND_ORIGIN` | Next.js rewrite target when the public API URL is empty. Defaults to `http://127.0.0.1:8000` |
 
-Run the backend regression suite covering authentication, parsing, TF-IDF semantic matching, ATS simulation, readability, bias detection, and STAR rewrites:
+### Free limits and failures
 
-```bash
-pytest backend/tests/test_backend.py -v
-```
+Use free accounts only. ResumeIQ cannot inspect your billing plan. The [Groq free-tier table](https://console.groq.com/docs/rate-limits) lists 10 requests per minute, 100 requests per day, 8,000 tokens per minute, and 200,000 tokens per day for GPT-OSS 20B. Check your [organization limits](https://console.groq.com/settings/organization/limits) before rollout. Gemini free tier limits are listed in [AI Studio](https://aistudio.google.com) and change over time. [OpenRouter free variants](https://openrouter.ai/collections/free-models) have a baseline of 20 requests per minute and 50 per day. Quotas can change.
 
-Run frontend validation from the frontend project directory:
+Requests try Groq first, then Gemini, then OpenRouter. Status reflects configured keys and recent failures. Availability does not guarantee remaining quota. A personal Groq key overrides the server providers for that request. The server backs off on temporary failures and can retry invalid structured output once. Retries and fallbacks can consume additional quota.
 
-```bash
-cd frontend
+| Symptom | What to check |
+| --- | --- |
+| 401 after signing in | Check cookie settings, HTTPS, and the frontend origin. Prefer a same-origin proxy if third-party cookies are blocked |
+| 413 on upload | Reduce the file size and check reverse proxy body limits |
+| 429 | Wait for the local rate limit to reset |
+| 503 on feedback | Check provider status, model access, and free allowance. Retry later or use a personal free key |
+| 503 on readiness | Check the database URL, migrations, and storage permissions |
+
+### Privacy and sharing
+
+**Do not upload confidential data.** The API stores extracted text, parsed sections, and revisions under your account. When you request feedback, Groq or the configured OpenRouter route receives resume text and relevant job descriptions, questions, and answers. If Groq is unavailable, Google Gemini (AI Studio) may receive the same request, and OpenRouter may route requests to another model host. Provider retention policies apply. Optional profile checks send handles to GitHub, Codeforces, or LeetCode and establish only that a matching profile exists.
+
+Provider responses can contain excerpts. The bounded cache uses SHA-256 keys and expires entries on access. Disable it for sensitive deployments. Browser-entered keys stay in page memory and travel to the backend for provider requests. Never log credential headers or request bodies.
+
+Anyone with a share URL can read that version until expiry or revocation. The desk issues 24-hour links. Deleting the version removes its links. Account deletion removes owned records and local text files. Provider records, backups, and previously downloaded copies have separate lifetimes.
+
+## Upgrading
+
+1. Stop writes and back up the database and upload directory together.
+2. Run `python -m alembic -c backend/alembic.ini current`. If the database already has a revision, run `upgrade head` using the same configuration.
+3. For an unversioned database, compare the seven existing tables with [the baseline](backend/migrations/versions/0001_baseline.py). Only if they match, apart from the analysis fields covered by [0002](backend/migrations/versions/0002_legacy.py), run `python -m alembic -c backend/alembic.ini stamp 0001`. Never stamp an empty database.
+4. Run `python -m alembic -c backend/alembic.ini upgrade head`. Revision 0002 hashes existing public tokens. Restore a backup to reverse this change.
+5. Verify readiness, sign in, open a saved version, and test a share link before resuming writes.
+
+## Deployment
+
+[render.yaml](render.yaml) defines a free web service and PostgreSQL database, runs migrations before startup, and generates a signing secret. Supply a free Groq key and set the allowed frontend origin. Check the host's current free database lifetime and maintain backups. The blueprint describes deployment configuration, not a verified live deployment.
+
+Build the frontend from `frontend/` with `npm ci` and `npm run build`. Set the API origin before the build. Production enables secure HttpOnly cookies and HSTS and disables Swagger, ReDoc, and the OpenAPI endpoint. Restrict proxy logs because share URLs contain bearer tokens.
+
+### Frontend on Vercel
+
+[vercel.json](frontend/vercel.json) marks the project as Next.js and installs with `npm ci`. Import the `frontend/` directory as a new Vercel project (framework preset: Next.js, build command `npm run build`, output default). Before building, set `NEXT_PUBLIC_API_URL` to the deployed API origin **without** `/api/v1` (for example `https://resumeiq-api.onrender.com`), or leave it empty and set `BACKEND_ORIGIN` so the Next.js rewrite proxies `/api/v1/*` to the API. Then add the Vercel domain to `CORS_ORIGINS` on the API and redeploy. Sign-in uses SameSite cookies; if sign-in fails behind the Vercel proxy, confirm the API sees the Vercel origin in `CORS_ORIGINS` and that cookies are `Secure` over HTTPS.
+
+## Verification
+
+```powershell
+python -m pytest backend/tests -q
+python resumeiq_cli.py sample_resume.txt
+Set-Location frontend
 npm run lint
 npm run build
 ```
 
-The production workflow has also been smoke-tested against the deployed API with 105 synthetic resumes. Do not use real candidate data for load tests unless the data owner has approved it.
+The backend suite uses temporary SQLite storage and disables live provider keys. Its 30 tests exercise upload validation, evidence grounding, the numeric claim guard, provider fallback and caching, revision export, share links, and account deletion. They do not measure hiring outcomes or model quality.
 
----
+Frontend checks are `npm run lint` and `npm run build` in `frontend/`. The dev dependencies also include Playwright, axe-core, and Lighthouse for manual responsive and accessibility passes; they are not part of `npm run build`.
 
-## REST API Reference & Interactive Docs
+To run a **live** smoke test with a confirmed free account, run `python backend/smoke.py` from the repository root. It sends synthetic data, prints rate headers and latency, and checks a repeated review for a cache hit. Leave caching enabled for this test.
 
-Interactive API documentation with built-in "Try it out" is available at `/docs` during local development. Documentation endpoints are disabled in production. Below is a summary of the API:
-
-### Authentication Endpoints
-| Method | Endpoint | Description | Auth Required |
-|:---|:---|:---|:---:|
-| `POST` | `/api/auth/register` | Register new user account | No |
-| `POST` | `/api/auth/login` | Sign in & set secure HTTP-only session | No |
-| `POST` | `/api/auth/logout` | Sign out & clear session | No |
-| `GET` | `/api/auth/me` | Fetch current authenticated user profile | Yes |
-
-### Resumes & Analysis
-| Method | Endpoint | Description | Auth Required |
-|:---|:---|:---|:---:|
-| `POST` | `/api/resumes` | Upload & parse resume (PDF, DOCX, TXT) | Yes |
-| `GET` | `/api/resumes` | List user resumes with latest scores | Yes |
-| `GET` | `/api/resumes/{id}` | Get structured resume data & sections | Yes |
-| `GET` | `/api/resumes/{id}/versions` | Fetch history of resume versions | Yes |
-| `DELETE`| `/api/resumes/{id}` | Delete a specific resume | Yes |
-| `POST` | `/api/resumes/{id}/analyze` | Trigger full 5-axis analysis | Yes |
-| `GET` | `/api/analyses/{id}` | Fetch analysis findings, scores, rewrites | Yes |
-| `GET` | `/api/resumes/{id}/heatmap` | Recruiter 6-second attention heatmap | Yes |
-| `GET` | `/api/resumes/{id}/ats-simulation` | Multi-platform ATS simulation | Yes |
-| `GET` | `/api/resumes/{id}/interview-questions` | Generate tailored interview questions | Yes |
-
-### Job Descriptions & Tailoring (New ML Engine)
-| Method | Endpoint | Description | Auth Required |
-|:---|:---|:---|:---:|
-| `POST` | `/api/job-descriptions` | Create and store a new Job Description | Yes |
-| `GET` | `/api/job-descriptions` | List user's saved Job Descriptions | Yes |
-| `DELETE`| `/api/job-descriptions/{id}` | Delete a Job Description | Yes |
-| `POST` | `/api/tailor` | Tailor a resume to a JD dynamically | Yes |
-| `POST` | `/api/resumes/{id}/tailor/{jd_id}` | Tailor specific resume against saved JD | Yes |
-| `POST` | `/api/resumes/{id}/match/{jd_id}` | Get ATS match rate for a specific JD | Yes |
-| `POST` | `/api/resumes/{id}/cover-letter/{jd_id}`| Generate Cover Letter against JD | Yes |
-
-### Export, Sharing, & Drafts
-| Method | Endpoint | Description | Auth Required |
-|:---|:---|:---|:---:|
-| `POST` | `/api/export/pdf` | Export a structured resume to PDF | Yes |
-| `POST` | `/api/export/docx` | Export a structured resume to DOCX | Yes |
-| `POST` | `/api/share/resume/{id}` | Generate a secure public link to a resume| Yes |
-| `DELETE`| `/api/share/{token}` | Revoke a shared resume link | Yes |
-| `GET` | `/api/public/review/{token}` | View a shared resume anonymously | No |
-| `POST` | `/api/public/ats-check` | Anonymous ATS check | No |
-| `GET` | `/api/drafts` | List saved resume drafts | Yes |
-| `POST` | `/api/drafts` | Create a new resume draft | Yes |
-| `POST` | `/api/contact` | Submit contact/support form | No |
-
----
-
-## Environment Configuration
-
-Configuration is managed via `.env` in the root directory:
-
-```env
-# ──────────────── Database ────────────────
-DATABASE_URL=sqlite:///./data_store.db
-
-# ──────────────── Auth (use a unique value in production) ────────────────
-JWT_SECRET=dev-secret-key-change-in-production-min-32-chars
-JWT_ALGORITHM=HS256
-JWT_EXPIRATION_MINUTES=1440
-
-# ──────────────── Storage ────────────────
-STORAGE_BACKEND=local
-UPLOAD_DIR=./uploads
-
-# ──────────────── App ────────────────
-APP_ENV=development
-APP_DEBUG=true
-PORT=8000
-HOST=0.0.0.0
-CORS_ORIGINS=http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000
-
-# ──────────────── LLM (Optional Server-Side Groq) ────────────────
-GROQ_API_KEY=gsk_your_api_key_here
-GROQ_MODEL=openai/gpt-oss-20b
-GROQ_TIMEOUT_SECONDS=30
-```
-
-> **Note on Dual-Engine ML Architecture**: ResumeIQ runs without an external AI key using deterministic TF-IDF cosine similarity, regex-based sectioning, and local STAR synthesis. When `GROQ_API_KEY` is provided, the backend can enhance STAR rewrites, tailored cover letters, and interview questions through server-side Groq inference, automatically falling back to local engines if unreachable. If Groq is enabled, the relevant resume or job-description text is sent to that provider; review your privacy and data-processing requirements before enabling it.
->
-> **Rate Limiting Protection**: `slowapi` rate limiting is enforced globally and on sensitive endpoints such as registration and login. HTTP 429 responses include rate-limit headers. The default limiter uses process memory; use a shared limiter storage or gateway when running multiple backend instances.
-
-### Production limitations
-
-ResumeIQ is currently a production MVP/public beta rather than an enterprise-certified service. Before handling high-volume or regulated workloads, add automated database and file backups, object storage, centralized error tracking, metrics and alerting, a staging environment, locked dependency versions, CI browser tests, and a tested rollback process.
-
----
-
-## License
-
-This project is open source and available under the [MIT License](LICENSE).
+See the [API contract](REBUILD.md) for the main routes. All application endpoints use `/api/v1`.

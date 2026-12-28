@@ -128,8 +128,9 @@ export default function ContactPage() {
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label">Inquiry Subject</label>
+                    <label className="form-label" htmlFor="contact-subject">Inquiry Subject</label>
                     <select
+                      id="contact-subject"
                       name="subject"
                       className="select"
                       value={formData.subject}

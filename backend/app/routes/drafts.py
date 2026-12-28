@@ -27,7 +27,6 @@ class UpdateDraftRequest(BaseModel):
     sections: Optional[List[Dict[str, Any]]] = None
     roleId: Optional[str] = None
 
-@router.get("/drafts")
 @router.get("/v1/drafts")
 def list_drafts(
     user: User = Depends(get_current_user),
@@ -58,7 +57,6 @@ def list_drafts(
         ]
     }
 
-@router.post("/drafts", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/drafts", status_code=status.HTTP_201_CREATED)
 def create_draft(
     payload: CreateDraftRequest,
@@ -94,7 +92,6 @@ def create_draft(
         }
     }
 
-@router.get("/drafts/{draft_id}")
 @router.get("/v1/drafts/{draft_id}")
 def get_draft(
     draft_id: str,
@@ -121,7 +118,6 @@ def get_draft(
         }
     }
 
-@router.patch("/drafts/{draft_id}")
 @router.patch("/v1/drafts/{draft_id}")
 def update_draft(
     draft_id: str,

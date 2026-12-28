@@ -20,7 +20,6 @@ class PublicATSCheckRequest(BaseModel):
 
 MAX_ATS_CHECK_TEXT_LENGTH = 2000
 
-@router.post("/public/ats-check")
 @router.post("/v1/public/ats-check")
 @limiter.limit("20/minute")
 def public_ats_check(request: Request, payload: PublicATSCheckRequest, response: Response = None):
@@ -66,13 +65,15 @@ def public_ats_check(request: Request, payload: PublicATSCheckRequest, response:
         }
     }
 
-@router.get("/public/review/{token}")
 @router.get("/v1/public/review/{token}")
-def get_shared_review(
+@limiter.limit("10/minute")
+def get_shared_review(request: Request, response: Response,
     token: str,
     db: Session = Depends(get_db)
 ):
-    link = db.query(ReviewLink).filter(ReviewLink.token == token).first()
+    from hashlib import sha256
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    link = db.query(ReviewLink).filter(ReviewLink.token == sha256(token.encode()).hexdigest()).first()
     if not link or (link.expiresAt and link.expiresAt.replace(tzinfo=timezone.utc) < datetime.now(timezone.utc)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -90,12 +91,10 @@ def get_shared_review(
         "status": "success",
         "data": {
             "resume": {
-                "id": resume.id,
                 "fileName": resume.fileName,
                 "rawText": resume.rawText,
-                "parsedJson": resume.parsedJson,
                 "createdAt": resume.createdAt.isoformat() if resume.createdAt else None,
             },
-            "expiresAt": link.expiresAt.isoformat() if link.expiresAt else None,
+            "expiresAt": link.expiresAt.replace(tzinfo=timezone.utc).isoformat() if link.expiresAt else None,
         }
     }

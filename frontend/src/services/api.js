@@ -5,14 +5,12 @@
 
 import axios from 'axios';
 
-const API_URL = typeof window === 'undefined'
-  ? (process.env.NEXT_PUBLIC_API_URL || process.env.BACKEND_ORIGIN || '')
-  : '';
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 
 const api = axios.create({
-  baseURL: `${API_URL}/api`,
+  baseURL: `${API_URL}/api/v1`,
   withCredentials: true,
-  timeout: 30000,
+  timeout: 120000,
   headers: { 'Content-Type': 'application/json' },
 });
 
@@ -76,7 +74,7 @@ export const resumeAPI = {
   getVersions: (id) => api.get(`/resumes/${id}/versions`),
   getHeatmap: (id) => api.get(`/resumes/${id}/heatmap`),
   getATSSimulation: (id) => api.get(`/resumes/${id}/ats-simulation`),
-  getInterviewQuestions: (id) => api.get(`/resumes/${id}/interview-questions`),
+  getInterviewQuestions: (id) => api.post(`/resumes/${id}/interview/questions`, {}),
   tailor: (id, jdId) => api.post(`/resumes/${id}/tailor/${jdId}`),
   delete: (id) => api.delete(`/resumes/${id}`),
 };

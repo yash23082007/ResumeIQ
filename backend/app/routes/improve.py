@@ -5,7 +5,6 @@ POST /resumes/{resume_id}/improve           -> generate validated edits
 POST /resumes/{resume_id}/improve/apply     -> apply accepted edits, new version
 """
 
-from __future__ import annotations
 
 import logging
 import os
@@ -16,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from ..config import settings
+from ..services.storage import save_version
 from ..database import get_db, Resume, User
 from ..middleware.auth import get_current_user
 from ..services.external.improve import generate_improve_suggestions
@@ -26,40 +25,19 @@ from ..services.external.schemas import enforce_improve_edits
 
 logger = logging.getLogger("resumeiq.routes.improve")
 
+from ..limiter import limiter
+from fastapi import Request, Response
+
 router = APIRouter(prefix="", tags=["Improve"])
 
 
 class ApplyImproveRequest(BaseModel):
-    edits: List[Dict[str, Any]] = Field(default_factory=list)
+    edits: List[Dict[str, Any]] = Field(min_length=1, max_length=20)
 
 
-def _write_versioned_source(resume: Resume, improved_text: str) -> str:
-    """
-    Persist the improved text as a new versioned source file.
-
-    The canonical source of truth for a version is a sanitized .txt file named
-    by UUID; the original upload filename is stored only as metadata.
-    """
-    stored = f"{uuid.uuid4()}.txt"
-    path = os.path.join(settings.UPLOAD_DIR, stored)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(improved_text)
-    return stored
-
-
-def _next_version(db: Session, base: Resume) -> int:
-    group_id = base.versionGroupId or base.id
-    count = (
-        db.query(Resume)
-        .filter(Resume.userId == base.userId, Resume.versionGroupId == group_id)
-        .count()
-    )
-    return count + 1
-
-
-@router.post("/resumes/{resume_id}/improve")
 @router.post("/v1/resumes/{resume_id}/improve")
-def improve_resume(
+@limiter.limit("10/minute")
+def improve_resume(request: Request, response: Response,
     resume_id: str,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -85,16 +63,16 @@ def improve_resume(
         "count": result["count"],
         "provider": result["provider"],
         "model": result["model"],
-        "latencyMs": result["latency_ms"],
+        "latency_ms": result["latency_ms"],
         "cached": result["cached"],
         "inputTokens": result.get("input_tokens"),
         "outputTokens": result.get("output_tokens"),
     }
 
 
-@router.post("/resumes/{resume_id}/improve/apply", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/resumes/{resume_id}/improve/apply", status_code=status.HTTP_201_CREATED)
-def apply_improve(
+@limiter.limit("10/minute")
+def apply_improve(request: Request, response: Response,
     resume_id: str,
     payload: ApplyImproveRequest,
     user: User = Depends(get_current_user),
@@ -111,47 +89,20 @@ def apply_improve(
         )
 
     # Re-run the numeric-claim guard on the client-supplied edits against the
-    # current resume text before anything is written.
-    accepted, rejections = enforce_improve_edits(payload.edits, resume.rawText or "")
-    if not accepted:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No acceptable edits. Every suggestion must be verbatim-anchored and must not introduce new numbers.",
-            rejections=rejections,
-        )
-
-    result = apply_edits(resume.rawText or "", accepted)
-    if result["unchanged"]:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="None of the supplied edits could be applied to the current resume text. "
-                   "The resume may have been updated; regenerate suggestions.",
-            missed=result["missed"],
-        )
-
-    # Persist a new versioned revision and commit before returning.
-    new_file = _write_versioned_source(resume, result["new_text"])
-    new_version = Resume(
-        userId=resume.userId,
-        fileName=resume.fileName,
-        filePath=new_file,
-        rawText=result["new_text"],
-        parsedJson=resume.parsedJson,
-        version=_next_version(db, resume),
-        versionGroupId=resume.versionGroupId or resume.id,
-        label=(resume.label or "") + " (improved)",
-    )
-    db.add(new_version)
-    db.commit()
-    db.refresh(new_version)
-
-    return {
-        "resumeId": new_version.id,
-        "version": new_version.version,
-        "versionGroupId": new_version.versionGroupId,
-        "appliedCount": result["applied"],
-        "missedCount": len(result["missed"]),
-        "missed": result["missed"],
-        "improvedText": result["new_text"],
-        "provider": "external",
-    }
+    # current resume text before anything is written. Edits flagged
+    # "userMetrics" carry numbers the account owner typed into metric fields;
+    # those are the user's own claims (equivalent to manual corrections), so
+    # the new-numeric-claim check is skipped for them only.
+    clean_edits, metric_indexes = [], set()
+    for i, raw in enumerate(payload.edits):
+        edit = dict(raw)
+        if edit.pop("userMetrics", False):
+            metric_indexes.add(i)
+        clean_edits.append(edit)
+    accepted, rejections = enforce_improve_edits(
+        clean_edits, resume.rawText or "", user_metric_indexes=metric_indexes)
+    if rejections or not accepted:
+        raise HTTPException(400, "Edits must be unique, non-overlapping, verbatim and free of new numeric claims.")
+    text = apply_edits(resume.rawText, accepted)
+    saved = save_version(db, user, text, resume)
+    return {**saved, "resumeId": saved["id"], "appliedCount": len(accepted), "improvedText": text}

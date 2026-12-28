@@ -4,6 +4,8 @@ Updated for zero-ML external LLM architecture.
 """
 
 import os
+from unittest import mock
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -64,15 +66,15 @@ Requirements:
 
 def test_health_endpoints():
     """Verify live and ready health endpoints."""
-    res_live = client.get("/api/health/live")
+    res_live = client.get("/api/v1/health/live")
     assert res_live.status_code == 200
     assert res_live.json()["status"] == "live"
 
-    res_ready = client.get("/api/health/ready")
+    res_ready = client.get("/api/v1/health/ready")
     assert res_ready.status_code == 200
     data = res_ready.json()
     assert data["status"] == "ready"
-    assert data["ml"]["mode"] == "external-llm-only"
+    assert data["engine"] == "external-only"
 
 def test_methodology_endpoint():
     """Verify methodology definition."""
@@ -124,19 +126,19 @@ def test_auth_and_resume_lifecycle():
     email = f"test_user_{os.urandom(4).hex()}@example.com"
     password = "SecurePassword123!"
 
-    reg_res = client.post("/api/auth/register", json={"email": email, "password": password})
+    reg_res = client.post("/api/v1/auth/register", json={"email": email, "password": password})
     assert reg_res.status_code == 201
     token = reg_res.json()["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
     # 2. Get Me
-    me_res = client.get("/api/auth/me", headers=headers)
+    me_res = client.get("/api/v1/auth/me", headers=headers)
     assert me_res.status_code == 200
     assert me_res.json()["user"]["email"] == email
 
     # 3. Create Job Description
     jd_res = client.post(
-        "/api/job-descriptions",
+        "/api/v1/job-descriptions",
         json={"title": "Senior Full Stack Engineer", "company": "Tech Corp", "rawText": SAMPLE_JD_TEXT},
         headers=headers
     )
@@ -146,13 +148,13 @@ def test_auth_and_resume_lifecycle():
     # 4. Upload Resume (.txt)
     files = {"file": ("sample_resume.txt", SAMPLE_RESUME_TEXT.encode("utf-8"), "text/plain")}
     data = {"label": "Primary Resume"}
-    upload_res = client.post("/api/resumes", files=files, data=data, headers=headers)
+    upload_res = client.post("/api/v1/resumes", files=files, data=data, headers=headers)
     assert upload_res.status_code == 201
     resume_id = upload_res.json()["id"]
 
     # 5. Trigger Full Analysis
     analyze_res = client.post(
-        f"/api/resumes/{resume_id}/analyze",
+        f"/api/v1/resumes/{resume_id}/analyze",
         json={"jobDescriptionId": jd_id},
         headers=headers
     )
@@ -160,19 +162,40 @@ def test_auth_and_resume_lifecycle():
     analysis_id = analyze_res.json()["analysisId"]
 
     # 6. Fetch Analysis (status might be queued or completed depending on if background tasks run in test client)
-    analysis_poll = client.get(f"/api/analyses/{analysis_id}", headers=headers)
+    analysis_poll = client.get(f"/api/v1/analyses/{analysis_id}", headers=headers)
     assert analysis_poll.status_code == 200
 
     # 7. Heatmap
-    heatmap_res = client.get(f"/api/resumes/{resume_id}/heatmap", headers=headers)
+    heatmap_res = client.get(f"/api/v1/resumes/{resume_id}/heatmap", headers=headers)
     assert heatmap_res.status_code == 200
 
     # 8. Public ATS check
-    pub_res = client.post("/api/public/ats-check", json={"text": SAMPLE_RESUME_TEXT})
+    pub_res = client.post("/api/v1/public/ats-check", json={"text": SAMPLE_RESUME_TEXT})
     assert pub_res.status_code == 200
     assert pub_res.json()["status"] == "success"
 
-    # 9. Proof-of-Work Verification (Mocked/External check)
-    pow_res = client.get(f"/api/resumes/{resume_id}/proof-of-work", headers=headers)
+    # 9. Proof-of-Work Verification (mocked — no live external HTTP in tests)
+    fake_pow = {
+        "verifiedCount": 0,
+        "totalCount": 3,
+        "profiles": [
+            {"platform": "GitHub", "handle": "gh-mock-user", "status": "unverified", "reason": "handle not found on public API"},
+            {"platform": "Codeforces", "handle": "cf-mock-user", "status": "unverified", "reason": "handle not found on public API"},
+            {"platform": "LeetCode", "handle": "lc-mock-user", "status": "unverified", "reason": "handle not found on public API"},
+        ],
+        "summary": "0 of 3 handles found on public APIs",
+    }
+    with mock.patch(
+        "backend.app.routes.resumes.verify_proof_of_work",
+        return_value=fake_pow,
+    ):
+        pow_res = client.get(f"/api/v1/resumes/{resume_id}/proof-of-work", headers=headers)
     assert pow_res.status_code == 200
-    assert "verifiedCount" in pow_res.json()
+    pow_data = pow_res.json()
+    assert "verifiedCount" in pow_data
+    # Honest handle-check output: no trustScore / hasProofOfWork / verified claims
+    for prof in pow_data["profiles"]:
+        assert prof["status"] in ("verified", "unverified")
+    assert "trustScore" not in pow_data
+    assert "hasProofOfWork" not in pow_data
+    assert pow_data["verifiedCount"] == 0

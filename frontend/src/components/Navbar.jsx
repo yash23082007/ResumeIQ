@@ -89,7 +89,7 @@ export default function Navbar() {
         className={`mobile-drawer-overlay ${mobileOpen ? 'open' : ''}`}
         onClick={() => setMobileOpen(false)}
       />
-      <div id="mobile-navigation" className={`mobile-drawer ${mobileOpen ? 'open' : ''}`} aria-hidden={!mobileOpen} onKeyDown={(event) => { if (event.key === 'Escape') setMobileOpen(false); }}>
+      <div id="mobile-navigation" className={`mobile-drawer ${mobileOpen ? 'open' : ''}`} aria-hidden={!mobileOpen} inert={!mobileOpen} onKeyDown={(event) => { if (event.key === 'Escape') setMobileOpen(false); }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
           <BrandLogo size="sm" showBadge={false} />
           <button

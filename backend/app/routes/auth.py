@@ -31,7 +31,6 @@ class LoginRequest(BaseModel):
 class PrivacyRequest(BaseModel):
     settings: Dict[str, Any]
 
-@router.post("/auth/register", status_code=status.HTTP_201_CREATED)
 @router.post("/v1/auth/register", status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
 def register(
@@ -43,6 +42,8 @@ def register(
     email = payload.email.strip().lower()
     password = payload.password
 
+    if len(password.encode()) > 72:
+        raise HTTPException(400, "Password exceeds 72 bytes.")
     if len(password) < 8:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -70,7 +71,6 @@ def register(
         "user": {"id": user.id, "email": user.email}
     }
 
-@router.post("/auth/login")
 @router.post("/v1/auth/login")
 @limiter.limit("5/minute")
 def login(
@@ -97,13 +97,11 @@ def login(
         "user": {"id": user.id, "email": user.email}
     }
 
-@router.post("/auth/logout")
 @router.post("/v1/auth/logout")
 def logout(response: Response):
     clear_auth_cookie(response)
     return {"message": "Signed out successfully"}
 
-@router.get("/auth/me")
 @router.get("/v1/auth/me")
 def get_me(user: User = Depends(get_current_user)):
     return {
@@ -114,19 +112,20 @@ def get_me(user: User = Depends(get_current_user)):
         }
     }
 
-@router.delete("/auth/account")
 @router.delete("/v1/auth/account")
 def delete_account(
     response: Response,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    from ..services.storage import store
+    for resume in user.resumes:
+        store().delete(resume.filePath)
     db.delete(user)
     db.commit()
     clear_auth_cookie(response)
     return {"message": "Account permanently deleted."}
 
-@router.patch("/auth/privacy")
 @router.patch("/v1/auth/privacy")
 def update_privacy(
     payload: PrivacyRequest,
@@ -137,7 +136,6 @@ def update_privacy(
     db.commit()
     return {"status": "success", "privacySettings": user.privacySettings}
 
-@router.get("/auth/export")
 @router.get("/v1/auth/export")
 def export_account_data(
     user: User = Depends(get_current_user),

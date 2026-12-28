@@ -21,10 +21,10 @@
   --surface: #ffffff;
   --surface-sunken: #edf0f4;
   --ink: #0b1016;
-  --graphite: #5a6675;
-  --muted: #6b7684;
+  --graphite: #4e5866;
+  --muted: #565f6b;
   --rule: #d8dee6;
-  --edge: #7c8898;
+  --edge: #687480;
   --blueprint: #0033ff;
   --blueprint-deep: #0026bf;
   --cyanotype: #e6ecfb;
@@ -74,10 +74,16 @@
   --radius-md: var(--r-md);
   --accent-primary: var(--blueprint);
   --border-color: var(--rule);
+  --bg-primary: var(--surface);
+  --bg-secondary: var(--surface-sunken);
 }
 
 /* ─── Reset ──────────────────────────────────────────────────────────── */
-*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+/* Must stay inside a cascade layer: unlayered author CSS beats every
+   Tailwind utility layer, which silently zeroed out margin and padding utilities. */
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+}
 
 html {
   font-size: 16px;
@@ -85,6 +91,7 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   scroll-behavior: smooth;
+  overflow-x: clip;
 }
 
 body {
@@ -95,28 +102,17 @@ body {
   overflow-x: hidden;
 }
 
-h1, h2, h3, h4, h5, h6 {
-  font-family: var(--font-display);
-  font-weight: 700;
-  color: var(--text-display);
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-}
+/* h1–h6 element defaults removed — mockup type tokens own heading styles. */
 
-p { color: var(--text-secondary); line-height: 1.65; }
+/* Element defaults are owned by the ResumeIQ mockup design system
+   (tailwind.css @theme + neo.css). The legacy bare-element rules that
+   used to live here (p/a/h1-h6 colors & fonts) were removed because
+   unlayered CSS beats Tailwind's layered utilities and leaked the old
+   Industrial Precision palette/fonts into every screen. */
 
-a {
-  color: var(--accent);
-  text-decoration: none;
-  transition: color var(--t-fast);
-}
-a:hover { color: var(--accent-hover); }
-
-button, input, select, textarea { font-family: inherit; font-size: inherit; }
-
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-img { max-width: 100%; display: block; }
+/* Element defaults for form controls, images, and :focus-visible are owned by
+   Tailwind preflight (tailwind.css, base layer). Unlayered rules here would
+   beat every layered font and text-size utility on buttons and inputs. */
 
 .app-toast {
   position: fixed;
@@ -225,7 +221,7 @@ img { max-width: 100%; display: block; }
 
 .btn-ghost {
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-primary);
   border-color: transparent;
 }
 .btn-ghost:hover { background: var(--bg-subtle); color: var(--text-primary); }
@@ -570,20 +566,21 @@ img { max-width: 100%; display: block; }
 
 .mobile-drawer {
   position: fixed;
-  top: 0; right: -100%;
+  top: 0; right: 0;
   width: 280px;
   height: 100vh;
   background: var(--bg-app);
   z-index: 200;
   padding: var(--s8) var(--s6);
-  transition: right 0.28s ease;
+  transform: translateX(100%);
+  transition: transform 0.28s ease;
   box-shadow: -6px 0 0 var(--ink);
   display: flex;
   flex-direction: column;
   gap: var(--s3);
   overflow-y: auto;
 }
-.mobile-drawer.open { right: 0; }
+.mobile-drawer.open { transform: translateX(0); }
 
 .mobile-drawer-overlay {
   position: fixed; inset: 0;
@@ -608,6 +605,7 @@ img { max-width: 100%; display: block; }
 
 @media (max-width: 768px) {
   .navbar-links, .navbar-actions .hide-mobile { display: none; }
+  .navbar-actions > .btn { display: none; }
   .mobile-menu-toggle { display: flex; }
   .navbar { padding: 0 var(--s4); }
 }
@@ -631,7 +629,8 @@ img { max-width: 100%; display: block; }
   gap: 40px;
   margin-bottom: 40px;
 }
-.footer-brand p { color: #6b7280; font-size: 0.85rem; margin-top: 10px; line-height: 1.6; max-width: 260px; }
+.footer-brand p { color: #9ca3af; font-size: 0.85rem; margin-top: 10px; line-height: 1.6; max-width: 260px; }
+.footer-brand .brand-logo-wrapper { --logo-ink: #f9fafb; --logo-accent: #a5b8ff; --logo-sub: #9ca3af; }
 
 .footer-heading {
   font-size: 0.72rem;
@@ -654,9 +653,9 @@ img { max-width: 100%; display: block; }
   flex-wrap: wrap;
   gap: 10px;
 }
-.footer-bottom p { font-size: 0.78rem; color: #6b7280; }
+.footer-bottom p { font-size: 0.78rem; color: #9ca3af; }
 .footer-bottom-links { display: flex; gap: 18px; }
-.footer-bottom-links a { font-size: 0.78rem; color: #6b7280; }
+.footer-bottom-links a { font-size: 0.78rem; color: #9ca3af; }
 .footer-bottom-links a:hover { color: #d1d5db; }
 
 @media (max-width: 768px) {
@@ -1284,7 +1283,7 @@ img { max-width: 100%; display: block; }
   border-radius: var(--r-sm);
   font-size: 0.8rem;
   font-weight: 500;
-  color: #6b7280;
+  color: #4b5563;
   cursor: pointer;
   transition: background var(--t-fast), color var(--t-fast);
   border: none;
