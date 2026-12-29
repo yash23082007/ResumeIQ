@@ -111,10 +111,11 @@ export default function MyResumes() {
     try {
       const { data } = await exportAPI.resumeFile(resumeId, fmt);
       const a = document.createElement('a');
-      a.href = URL.createObjectURL(data);
+      const url = URL.createObjectURL(data);
+      a.href = url;
       a.download = `resume-${fmt}.${fmt}`;
       a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       alert(getApiErrorMessage(err, 'Export failed.'));
     }

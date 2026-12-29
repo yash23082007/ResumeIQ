@@ -8,6 +8,7 @@ from fastapi.responses import StreamingResponse
 from io import BytesIO
 import json
 from pydantic import BaseModel, EmailStr
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from typing import Optional, Dict, Any
 
@@ -87,7 +88,14 @@ def register(
     password_hash = hash_password(password)
     user = User(email=email, passwordHash=password_hash)
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email is already registered."
+        )
     db.refresh(user)
 
     token = create_token(user.id, user.sessionVersion)

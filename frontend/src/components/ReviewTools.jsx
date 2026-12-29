@@ -557,9 +557,10 @@ export function Improve({suggestions, resume, text, apply}) {
     try{
       const {data}=await exportAPI.resumeFile(resume.id,fmt);
       const a=document.createElement('a');
-      a.href=URL.createObjectURL(data);
+      const url=URL.createObjectURL(data);
+      a.href=url;
       a.download='resume-v'+resume.version+'.'+fmt;
-      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+      a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }catch(e){ setErr(getApiErrorMessage(e)); }
   }
 
