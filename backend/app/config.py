@@ -84,15 +84,20 @@ class Settings(BaseSettings):
         if self.STORAGE_BACKEND not in {"local", "database"} or (self.is_prod and self.STORAGE_BACKEND == "local"):
             raise RuntimeError("Use STORAGE_BACKEND=database in production.")
         if self.is_prod and not self.DATABASE_URL.startswith(("postgres://", "postgresql://")):
-            raise RuntimeError("Production requires PostgreSQL.")
+            # SQLite works for bring-up on free tiers; data does not survive
+            # redeploys. Warn loudly instead of refusing to boot.
+            import warnings
+            warnings.warn("APP_ENV=production without PostgreSQL — using SQLite; data will not persist across deploys.", stacklevel=2)
         # Provider model names only affect optional free-tier fallbacks — a bad
         # value must not keep the whole API from booting. Warn and let the
         # provider chain degrade instead.
         import warnings
         if self.GROQ_MODEL not in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
-            warnings.warn(f"Unsupported Groq model '{self.GROQ_MODEL}'; Groq calls may fail.", stacklevel=2)
+            warnings.warn(f"Unsupported Groq model '{self.GROQ_MODEL}' — falling back to openai/gpt-oss-20b.", stacklevel=2)
+            self.GROQ_MODEL = "openai/gpt-oss-20b"
         if self.OPENROUTER_MODEL != "openrouter/free" and not self.OPENROUTER_MODEL.endswith(":free"):
-            warnings.warn(f"OpenRouter model '{self.OPENROUTER_MODEL}' may not be free.", stacklevel=2)
+            warnings.warn(f"OpenRouter model '{self.OPENROUTER_MODEL}' may not be free — falling back to openrouter/free.", stacklevel=2)
+            self.OPENROUTER_MODEL = "openrouter/free"
 
 
 settings = Settings()
