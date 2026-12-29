@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
-const backendUrl = process.env.NEXT_PUBLIC_API_URL || process.env.BACKEND_ORIGIN || 'http://127.0.0.1:8000';
+const backendUrl = (process.env.BACKEND_ORIGIN || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000')
+  .trim().replace(/(?:\/api\/v1)?\/?$/, '');
+if (process.env.VERCEL_ENV === 'production' && !backendUrl.startsWith('https://')) {
+  throw new Error('Set BACKEND_ORIGIN to the HTTPS API origin before deploying.');
+}
 
 const nextConfig = {
   devIndicators: false,

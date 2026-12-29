@@ -34,9 +34,9 @@ export default function Providers({ children }) {
     setUser(userData);
   };
 
-  const logout = () => {
+  const logout = async () => {
+    await authAPI.logout();
     setUser(null);
-    authAPI.logout().catch(() => {});
   };
 
   const toggleTheme = () => {

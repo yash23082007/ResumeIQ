@@ -5,18 +5,20 @@
 
 import axios from 'axios';
 
-const API_URL = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
-
 const api = axios.create({
-  baseURL: `${API_URL}/api/v1`,
+  baseURL: '/api/v1',
   withCredentials: true,
   timeout: 120000,
   headers: { 'Content-Type': 'application/json' },
 });
 
 export const getApiErrorMessage = (error, fallback = 'Something went wrong. Please try again.') => {
+  if (error?.code === 'ERR_NETWORK' || (error?.response?.status >= 500 && !error.response.data?.detail) || error?.code === 'ECONNABORTED') {
+    return 'ResumeIQ could not reach the service. Please try again in a moment.';
+  }
   const detail = error?.response?.data?.detail;
   const legacy = error?.response?.data?.error;
+  if (Array.isArray(detail) && detail[0]?.msg) return detail[0].msg;
   if (typeof detail === 'string') return detail;
   if (typeof legacy === 'string') return legacy;
   if (legacy?.message) return legacy.message;
@@ -50,8 +52,8 @@ api.interceptors.response.use(
 export const authAPI = {
   register: (email, password) =>
     api.post('/auth/register', { email, password }),
-  login: (email, password) =>
-    api.post('/auth/login', { email, password }),
+  login: (email, password, remember=true) =>
+    api.post('/auth/login', { email, password, remember }, {skipAuthRedirect:true}),
   me: () => api.get('/auth/me', { skipAuthRedirect: true }),
   logout: () => api.post('/auth/logout'),
 };

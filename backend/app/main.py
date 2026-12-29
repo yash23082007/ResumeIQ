@@ -26,6 +26,7 @@ from .database import Analysis, SessionLocal
 from .middleware.limits import UploadLimit
 from .services.external.provider import user_key, status as provider_status, ProviderUnavailableError
 from .services.storage import store
+from .routes.access import router as access_router
 from .routes.auth import router as auth_router
 from .routes.resumes import router as resumes_router
 from .routes.analysis import router as analysis_router
@@ -151,6 +152,7 @@ def providers():
     return provider_status()
 
 
+app.include_router(access_router, prefix="/api")
 app.include_router(auth_router, prefix="/api")
 app.include_router(resumes_router, prefix="/api")
 app.include_router(analysis_router, prefix="/api")

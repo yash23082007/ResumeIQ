@@ -1,7 +1,9 @@
 'use client';
 
+import {ArrowRight as IconArrowRight, CircleAlert as IconCircleAlert, Eye as IconEye, EyeOff as IconEyeOff, LockOpen as IconLockOpen} from 'lucide-react';
 import { useState, useContext } from 'react';
 import { useRouter } from 'next/navigation';
+import AccountOptions from '@/components/AccountOptions';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
 import { AuthContext } from '@/context/AuthContext';
@@ -12,7 +14,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [keepSignedIn, setKeepSignedIn] = useState(true);
-  const [forgotOpen, setForgotOpen] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { login } = useContext(AuthContext);
@@ -31,7 +32,7 @@ export default function LoginPage() {
     }
     setLoading(true);
     try {
-      const { data } = await authAPI.login(email.trim(), password);
+      const { data } = await authAPI.login(email.trim(), password, keepSignedIn);
       login(data.user);
       router.push('/dashboard');
     } catch (err) {
@@ -103,13 +104,13 @@ export default function LoginPage() {
                   <p className="font-body text-body-sm text-secondary-text">Sign in with your ResumeIQ account</p>
                 </div>
                 <span className="w-9 h-9 rounded-sm bg-yellow-accent border border-border-ink flex items-center justify-center" aria-hidden="true">
-                  <span className="material-symbols-outlined text-[20px] text-ink-primary">lock_open</span>
+                  <IconLockOpen size={20} aria-hidden="true" />
                 </span>
               </div>
 
               {error && (
                 <div role="alert" className="bg-error-container border border-error rounded-sm p-gutter-sm flex items-center gap-gutter-xs text-on-error-container">
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">error</span>
+                  <IconCircleAlert size={18} aria-hidden="true" />
                   <span className="font-body text-body-sm">{error}</span>
                 </div>
               )}
@@ -130,9 +131,7 @@ export default function LoginPage() {
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
                     <span className="font-label text-label-sm uppercase text-ink-primary">Password</span>
-                    <button type="button" onClick={() => setForgotOpen((v) => !v)} className="font-label text-label-sm text-secondary-text underline hover:text-ink-primary">
-                      Forgot password?
-                    </button>
+
                   </div>
                   <div className="relative">
                     <input
@@ -144,17 +143,10 @@ export default function LoginPage() {
                       className="w-full rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 pr-10 font-body text-body-md text-ink-primary placeholder:text-secondary-text focus:bg-white-panel focus:border-ink-primary focus:ring-0"
                     />
                     <button type="button" aria-label={showPw ? 'Hide password' : 'Show password'} onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 -translate-y-1/2 text-secondary-text hover:text-ink-primary p-1">
-                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">{showPw ? 'visibility_off' : 'visibility'}</span>
+                      {showPw ? <IconEyeOff size={18} aria-hidden="true" /> : <IconEye size={18} aria-hidden="true" />}
                     </button>
                   </div>
                 </div>
-
-                {forgotOpen && (
-                  <div className="bg-lavender-container border border-lavender-accent rounded-sm p-gutter-sm flex items-center justify-between gap-gutter-sm">
-                    <span className="font-body text-body-sm text-on-lavender-container">Password reset links are not enabled yet — contact support.</span>
-                    <button type="button" onClick={() => setForgotOpen(false)} className="font-label text-label-sm text-on-lavender-container underline">Dismiss</button>
-                  </div>
-                )}
 
                 <label className="inline-flex items-center gap-gutter-xs cursor-pointer">
                   <input type="checkbox" checked={keepSignedIn} onChange={(e) => setKeepSignedIn(e.target.checked)} className="rounded-sm border-2 border-border-ink accent-ink-primary" />
@@ -167,24 +159,11 @@ export default function LoginPage() {
                   className="w-full py-2.5 px-gutter-md rounded-sm bg-ink-primary text-white-panel border-2 border-border-ink offset-shadow-sm font-label text-label-lg hover:opacity-90 flex items-center justify-center gap-gutter-xs disabled:opacity-60"
                 >
                   {loading ? <Loader2 size={16} className="animate-spin" /> : <span>Sign in to Resume Desk</span>}
-                  {!loading && <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>}
+                  {!loading && <IconArrowRight size={18} aria-hidden="true" />}
                 </button>
               </form>
 
-              <div className="flex items-center gap-gutter-sm">
-                <div className="h-px bg-light-outline-variant flex-1" />
-                <span className="font-label text-label-sm uppercase text-secondary-text">or continue with</span>
-                <div className="h-px bg-light-outline-variant flex-1" />
-              </div>
-
-              <div className="grid grid-cols-2 gap-gutter-sm">
-                {['Google', 'GitHub'].map((p) => (
-                  <button key={p} type="button" disabled title="OAuth sign-in coming soon" className="py-2 px-gutter-sm rounded-sm bg-warm-bg border border-border-ink font-label text-label-sm text-ink-primary hover:bg-light-grey text-center disabled:opacity-50 disabled:cursor-not-allowed">
-                    {p}
-                  </button>
-                ))}
-              </div>
-
+              <AccountOptions />
               <p className="font-body text-body-sm text-secondary-text text-center pt-1">
                 Don&apos;t have an account?{' '}
                 <Link href="/auth/signup" className="font-label text-label-sm text-ink-primary underline hover:text-on-orange-container">Create one free →</Link>

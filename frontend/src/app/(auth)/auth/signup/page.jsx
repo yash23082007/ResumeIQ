@@ -1,19 +1,13 @@
 'use client';
 
+import {ArrowRight as IconArrowRight, CircleAlert as IconCircleAlert, Eye as IconEye, EyeOff as IconEyeOff, UserPlus as IconUserPlus} from 'lucide-react';
 import { useState, useContext } from 'react';
 import { useRouter } from 'next/navigation';
+import AccountOptions from '@/components/AccountOptions';
 import Link from 'next/link';
 import { Loader2 } from 'lucide-react';
 import { AuthContext } from '@/context/AuthContext';
 import { authAPI, getApiErrorMessage } from '@/services/api';
-
-const TARGET_ROLES = [
-  'Staff / Senior Software Engineer',
-  'Engineering Manager',
-  'Principal / Senior Product Designer',
-  'Product Manager',
-  'Data / ML Engineer',
-];
 
 const STRENGTH_LABELS = ['Too weak', 'Fair', 'Good', 'Strong', 'Excellent'];
 const STRENGTH_COLORS = ['bg-error', 'bg-orange-accent', 'bg-yellow-accent', 'bg-lavender-accent', 'bg-success'];
@@ -29,9 +23,7 @@ function passwordScore(pw) {
 }
 
 export default function SignupPage() {
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [targetRole, setTargetRole] = useState(TARGET_ROLES[0]);
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
   const [agreed, setAgreed] = useState(true);
@@ -45,10 +37,6 @@ export default function SignupPage() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!name.trim()) {
-      setError('Please enter your full name.');
-      return;
-    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       setError('Please enter a valid email address.');
       return;
@@ -130,30 +118,18 @@ export default function SignupPage() {
                   <p className="font-body text-body-sm text-secondary-text">Free workspace · Private by default</p>
                 </div>
                 <span className="w-9 h-9 rounded-sm bg-lavender-container border border-lavender-accent flex items-center justify-center" aria-hidden="true">
-                  <span className="material-symbols-outlined text-[20px] text-on-lavender-container" aria-hidden="true">person_add</span>
+                  <IconUserPlus size={20} aria-hidden="true" />
                 </span>
               </div>
 
               {error && (
                 <div role="alert" className="bg-error-container border border-error rounded-sm p-gutter-sm flex items-center gap-gutter-xs text-on-error-container">
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">error</span>
+                  <IconCircleAlert size={18} aria-hidden="true" />
                   <span className="font-body text-body-sm">{error}</span>
                 </div>
               )}
 
               <form onSubmit={handleSubmit} className="flex flex-col gap-gutter-md" noValidate>
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-sm uppercase text-ink-primary">Full name</span>
-                  <input
-                    type="text"
-                    autoComplete="name"
-                    placeholder="Elena Rostova"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary placeholder:text-secondary-text focus:bg-white-panel focus:border-ink-primary focus:ring-0"
-                  />
-                </label>
-
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-label-sm uppercase text-ink-primary">Email address</span>
                   <input
@@ -164,17 +140,6 @@ export default function SignupPage() {
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary placeholder:text-secondary-text focus:bg-white-panel focus:border-ink-primary focus:ring-0"
                   />
-                </label>
-
-                <label className="flex flex-col gap-1">
-                  <span className="font-label text-label-sm uppercase text-ink-primary">Target role</span>
-                  <select
-                    value={targetRole}
-                    onChange={(e) => setTargetRole(e.target.value)}
-                    className="w-full rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:bg-white-panel focus:border-ink-primary focus:ring-0"
-                  >
-                    {TARGET_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-                  </select>
                 </label>
 
                 <div className="flex flex-col gap-1">
@@ -194,7 +159,7 @@ export default function SignupPage() {
                       className="w-full rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 pr-10 font-body text-body-md text-ink-primary placeholder:text-secondary-text focus:bg-white-panel focus:border-ink-primary focus:ring-0"
                     />
                     <button type="button" aria-label={showPw ? 'Hide password' : 'Show password'} onClick={() => setShowPw((v) => !v)} className="absolute right-2 top-1/2 -translate-y-1/2 text-secondary-text hover:text-ink-primary p-1">
-                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">{showPw ? 'visibility_off' : 'visibility'}</span>
+                      {showPw ? <IconEyeOff size={18} aria-hidden="true" /> : <IconEye size={18} aria-hidden="true" />}
                     </button>
                   </div>
                   {/* 4-segment strength meter */}
@@ -216,24 +181,11 @@ export default function SignupPage() {
                   className="w-full py-2.5 px-gutter-md rounded-sm bg-ink-primary text-white-panel border-2 border-border-ink offset-shadow-sm font-label text-label-lg hover:opacity-90 flex items-center justify-center gap-gutter-xs disabled:opacity-60"
                 >
                   {loading ? <Loader2 size={16} className="animate-spin" /> : <span>Create account &amp; open desk</span>}
-                  {!loading && <span className="material-symbols-outlined text-[18px]" aria-hidden="true">arrow_forward</span>}
+                  {!loading && <IconArrowRight size={18} aria-hidden="true" />}
                 </button>
               </form>
 
-              <div className="flex items-center gap-gutter-sm">
-                <div className="h-px bg-light-outline-variant flex-1" />
-                <span className="font-label text-label-sm uppercase text-secondary-text">or sign up with</span>
-                <div className="h-px bg-light-outline-variant flex-1" />
-              </div>
-
-              <div className="grid grid-cols-2 gap-gutter-sm">
-                {['Google', 'GitHub'].map((p) => (
-                  <button key={p} type="button" disabled title="OAuth sign-in coming soon" className="py-2 px-gutter-sm rounded-sm bg-warm-bg border border-border-ink font-label text-label-sm text-ink-primary hover:bg-light-grey text-center disabled:opacity-50 disabled:cursor-not-allowed">
-                    {p}
-                  </button>
-                ))}
-              </div>
-
+              <AccountOptions signup />
               <p className="font-body text-body-sm text-secondary-text text-center pt-1">
                 Already have an account?{' '}
                 <Link href="/auth" className="font-label text-label-sm text-ink-primary underline hover:text-on-orange-container">Log in →</Link>

@@ -25,21 +25,21 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     except Exception:
         return False
 
-def create_token(user_id: str) -> str:
+def create_token(user_id: str, version: int = 0) -> str:
     """Generate a signed JWT token for user authentication."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.JWT_EXPIRATION_MINUTES)
     to_encode = {
-        "sub": user_id,
+        "sub": user_id, "version": version,
         "exp": expire,
         "iat": datetime.now(timezone.utc),
     }
     return jwt.encode(to_encode, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
-def decode_token(token: str) -> Optional[str]:
-    """Decode JWT token and return user ID if valid."""
+def decode_token(token: str) -> Optional[dict]:
+    """Decode session claims if valid."""
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
-        return payload.get("sub")
+        return payload if payload.get("sub") else None
     except JWTError:
         return None
 
@@ -69,14 +69,14 @@ def get_current_user(
             detail="Authentication required. Please sign in.",
         )
     
-    user_id = decode_token(token)
-    if not user_id:
+    claims = decode_token(token)
+    if not claims:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired session. Please sign in again.",
         )
     
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == claims["sub"], User.sessionVersion == claims.get("version", 0)).first()
     if not user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -94,22 +94,22 @@ def get_current_user_optional(
     if not token:
         return None
     
-    user_id = decode_token(token)
-    if not user_id:
+    claims = decode_token(token)
+    if not claims:
         return None
     
-    user = db.query(User).filter(User.id == user_id).first()
+    user = db.query(User).filter(User.id == claims["sub"], User.sessionVersion == claims.get("version", 0)).first()
     return user
 
-def set_auth_cookie(response, token: str):
+def set_auth_cookie(response, token: str, remember=True):
     """Set secure session cookie on response."""
     max_age = max(60, 60 * settings.JWT_EXPIRATION_MINUTES)
     response.set_cookie(
         key="resumeiq_session",
         value=token,
-        max_age=max_age,
+        max_age=max_age if remember else None,
         httponly=True,
-        samesite="none" if settings.is_prod else "lax",
+        samesite="lax",
         secure=settings.is_prod,
         path="/"
     )
@@ -121,5 +121,5 @@ def clear_auth_cookie(response):
         path="/",
         secure=settings.is_prod,
         httponly=True,
-        samesite="none" if settings.is_prod else "lax",
+        samesite="lax",
     )

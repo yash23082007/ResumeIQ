@@ -1,5 +1,6 @@
 'use client';
 
+import {EllipsisVertical as IconEllipsisVertical, FileText as IconFileText, Folder as IconFolder, House as IconHouse, Plus as IconPlus} from 'lucide-react';
 import { useState, useEffect, useContext } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -46,7 +47,6 @@ export default function MyResumes() {
   const [sortBy, setSortBy] = useState('updated');
   const [drawer, setDrawer] = useState(null); // {resume, versions, loading}
   const [activity, setActivity] = useState([]);
-  const [verCounts, setVerCounts] = useState({});
   const [diff, setDiff] = useState(null); // {aLabel,bLabel,removed,added,loading}
   const [exportMsg, setExportMsg] = useState('');
 
@@ -57,12 +57,16 @@ export default function MyResumes() {
   const fetchResumes = () => {
     setLoadError('');
     resumeAPI.list()
-      .then(async ({ data }) => {
-        setResumes(data); setLoading(false);
-        const counts = await Promise.all(data.map(r =>
-          resumeAPI.getVersions(r.id).then(({ data: v }) => [r.id, v.length]).catch(() => [r.id, null])
-        ));
-        setVerCounts(Object.fromEntries(counts));
+      .then(({ data }) => {
+        const groups = new Map();
+        for (const row of data) {
+          const key = row.versionGroupId || row.id;
+          const previous = groups.get(key);
+          const latest = previous && previous.version >= row.version ? previous : row;
+          groups.set(key, {...latest, versionCount:(previous?.versionCount || 0)+1});
+        }
+        setResumes([...groups.values()]);
+        setLoading(false);
       })
       .catch((err) => {
         setLoadError(getApiErrorMessage(err, 'Workspace data could not be loaded.'));
@@ -120,7 +124,7 @@ export default function MyResumes() {
     (r.fileName || r.label || 'Untitled Resume').toLowerCase().includes(searchQuery.toLowerCase())
   ).sort((a, b) => {
     if (sortBy === 'name') return (a.fileName || '').localeCompare(b.fileName || '');
-    if (sortBy === 'version') return (b.version || 1) - (a.version || 1);
+    if (sortBy === 'version') return b.versionCount - a.versionCount;
     return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
   });
 
@@ -151,7 +155,7 @@ export default function MyResumes() {
             <h1 className="font-display text-display-md-mobile md:text-display-md text-ink-primary">Your work, your versions.</h1>
             <p className="font-body text-body-lg text-secondary-text mt-1">Every version tells a part of your professional story.</p>
           </div>
-          <Link href="/" className="inline-flex items-center gap-gutter-xs px-gutter-md py-2.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm self-start md:self-auto hover:opacity-90"><span className="material-symbols-outlined text-[18px]" aria-hidden="true">add</span>Add new resume</Link>
+          <Link href="/" className="inline-flex items-center gap-gutter-xs px-gutter-md py-2.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm self-start md:self-auto hover:opacity-90"><IconPlus size={18} aria-hidden="true" />Add new resume</Link>
         </section>
 
         {/* Search & sort */}
@@ -223,8 +227,8 @@ export default function MyResumes() {
         ) : (
           <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-lg items-stretch">
             {filtered.map((r,cardIdx)=>{
-              const vCount = verCounts[r.id];
-              const lastAnalysis = activity.find(a => (a.resumeName||'') === (r.fileName||r.label||''));
+              const vCount = r.versionCount;
+              const lastAnalysis = activity.find(a => a.resumeId === r.id);
               const lastActivity = lastAnalysis
                 ? (lastAnalysis.overallScore!=null ? `Analysis score ${Math.round(lastAnalysis.overallScore)}%` : (lastAnalysis.status==='completed'?'Analysis completed':'Analysis '+(lastAnalysis.status||'')))
                 : `Saved ${fmtDate(r.createdAt)}`;
@@ -233,14 +237,14 @@ export default function MyResumes() {
                   <div className="flex items-start justify-between gap-gutter-sm">
                     <div className="flex items-center gap-gutter-sm min-w-0">
                       <span className={['w-10 h-10 shrink-0 rounded-sm bg-orange-accent text-ink-primary border border-border-ink flex items-center justify-center','w-10 h-10 shrink-0 rounded-sm bg-yellow-accent text-ink-primary border border-border-ink flex items-center justify-center','w-10 h-10 shrink-0 rounded-sm bg-lavender-accent text-white-panel border border-border-ink flex items-center justify-center'][cardIdx%3]}>
-                        <span className="material-symbols-outlined text-[20px]" aria-hidden="true">description</span>
+                        <IconFileText size={20} aria-hidden="true" />
                       </span>
                       <div className="min-w-0">
                         <h2 className="font-headline text-title-md text-ink-primary truncate">{r.fileName||r.label||'Untitled Resume'}</h2>
                         <p className="font-label text-label-sm text-secondary-text">Updated {fmtDate(r.createdAt)}</p>
                       </div>
                     </div>
-                    <button type="button" aria-label="Open options and version history" onClick={()=>openVersions(r)} className="w-8 h-8 rounded-sm border border-border-ink bg-light-grey flex items-center justify-center hover:bg-yellow-container"><span className="material-symbols-outlined text-[18px]" aria-hidden="true">more_vert</span></button>
+                    <button type="button" aria-label="Open options and version history" onClick={()=>openVersions(r)} className="w-8 h-8 rounded-sm border border-border-ink bg-light-grey flex items-center justify-center hover:bg-yellow-container"><IconEllipsisVertical size={18} aria-hidden="true" /></button>
                   </div>
                   <div className="border-t border-b border-light-outline-variant py-gutter-sm flex flex-col gap-1">
                     <div className="flex justify-between font-label text-label-sm">
@@ -391,8 +395,8 @@ export default function MyResumes() {
 
       {/* Mobile bottom nav */}
       <nav aria-label="Mobile navigation" className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white-panel border-t-2 border-border-ink h-16 px-gutter-lg flex items-center justify-around">
-        <Link href="/" className="flex flex-col items-center gap-0.5 text-secondary-text"><span className="material-symbols-outlined text-[22px]" aria-hidden="true">home</span><span className="font-label text-label-sm">Home</span></Link>
-        <span aria-current="page" className="flex flex-col items-center gap-0.5 text-ink-primary"><span className="material-symbols-outlined text-[22px]" aria-hidden="true">folder</span><span className="font-label text-label-sm">My Resumes</span></span>
+        <Link href="/" className="flex flex-col items-center gap-0.5 text-secondary-text"><IconHouse size={22} aria-hidden="true" /><span className="font-label text-label-sm">Home</span></Link>
+        <span aria-current="page" className="flex flex-col items-center gap-0.5 text-ink-primary"><IconFolder size={22} aria-hidden="true" /><span className="font-label text-label-sm">My Resumes</span></span>
       </nav>
     </div>
   );

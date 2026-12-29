@@ -25,8 +25,35 @@ class RegisterRequest(BaseModel):
     password: str
 
 class LoginRequest(BaseModel):
+    remember: bool = True
     email: EmailStr
     password: str
+
+class PasswordChange(BaseModel):
+    current: str
+    password: str
+
+
+@router.post("/v1/auth/password")
+@limiter.limit("5/minute")
+def change_password(request: Request, response: Response, payload: PasswordChange,
+                    user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    if not verify_password(payload.current, user.passwordHash):
+        raise HTTPException(400, "Current password is incorrect.")
+    if len(payload.password) < 8 or len(payload.password.encode()) > 72:
+        raise HTTPException(400, "Use at least 8 characters and at most 72 bytes.")
+    if payload.password == payload.current:
+        raise HTTPException(400, "Choose a different password.")
+    updated = db.query(User).filter_by(id=user.id, sessionVersion=user.sessionVersion).update({
+        User.passwordHash: hash_password(payload.password), User.resetDigest: None,
+        User.resetUntil: None, User.sessionVersion: User.sessionVersion + 1,
+    }, synchronize_session=False)
+    if not updated:
+        raise HTTPException(409, "Your session changed. Sign in again.")
+    db.commit()
+    set_auth_cookie(response, create_token(user.id, user.sessionVersion), remember=False)
+    return {"message": "Password updated. Other sessions have been signed out."}
+
 
 class PrivacyRequest(BaseModel):
     settings: Dict[str, Any]
@@ -63,12 +90,12 @@ def register(
     db.commit()
     db.refresh(user)
 
-    token = create_token(user.id)
+    token = create_token(user.id, user.sessionVersion)
     set_auth_cookie(response, token)
 
     return {
         "token": token,
-        "user": {"id": user.id, "email": user.email}
+        "user": get_me(user)["user"]
     }
 
 @router.post("/v1/auth/login")
@@ -89,12 +116,12 @@ def login(
             detail="Invalid email or password."
         )
 
-    token = create_token(user.id)
-    set_auth_cookie(response, token)
+    token = create_token(user.id, user.sessionVersion)
+    set_auth_cookie(response, token, payload.remember)
 
     return {
         "token": token,
-        "user": {"id": user.id, "email": user.email}
+        "user": get_me(user)["user"]
     }
 
 @router.post("/v1/auth/logout")
@@ -132,7 +159,7 @@ def update_privacy(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    user.privacySettings = payload.settings
+    user.privacySettings = {**(user.privacySettings or {}), **payload.settings}
     db.commit()
     return {"status": "success", "privacySettings": user.privacySettings}
 

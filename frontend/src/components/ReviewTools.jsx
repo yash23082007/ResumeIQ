@@ -1,5 +1,6 @@
 'use client';
 
+import {ArrowRight as IconArrowRight, CircleCheck as IconCircleCheck, Eye as IconEye, FileText as IconFileText, Terminal as IconTerminal, Timer as IconTimer} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Check, X, Download } from 'lucide-react';
 import { exportAPI, analysisAPI, getApiErrorMessage } from '@/services/api';
@@ -361,12 +362,12 @@ export function Review({items, source, onFixImprove, axes}) {
           <div className="flex flex-wrap items-center gap-gutter-xs">
             <button type="button" onClick={()=>setView(view==='scan'?'verbatim':'scan')} aria-pressed={view==='scan'}
               className={'inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border font-mono text-label-sm ' + (view==='scan'?'bg-ink-primary text-white-panel border-border-ink':'bg-yellow-container border-border-ink text-on-yellow-container hover:bg-yellow-accent')}>
-              <span className="material-symbols-outlined text-[14px]" aria-hidden="true">visibility</span>
+              <IconEye size={14} aria-hidden="true" />
               6-Sec Scan
             </button>
             <button type="button" onClick={()=>setView(view==='ats'?'verbatim':'ats')} aria-pressed={view==='ats'}
               className={'inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border font-mono text-label-sm ' + (view==='ats'?'bg-ink-primary text-white-panel border-border-ink':'bg-light-grey border-border-ink text-ink-primary hover:bg-lavender-container')}>
-              <span className="material-symbols-outlined text-[14px]" aria-hidden="true">terminal</span>
+              <IconTerminal size={14} aria-hidden="true" />
               ATS Parse
             </button>
           </div>
@@ -470,6 +471,7 @@ export function Improve({suggestions, resume, text, apply}) {
   // Load the latest completed analysis once for real axis signals.
   useEffect(()=>{
     let active = true;
+    if(!resume.id) return;
     analysisAPI.list().then(async ({data})=>{
       const mine = (data||[]).filter(a=>a.resumeId===resume.id && a.status==='completed')
         .sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt))[0];
@@ -574,11 +576,11 @@ export function Improve({suggestions, resume, text, apply}) {
       </div>
       <div className="flex flex-wrap items-center gap-gutter-sm">
         <button type="button" aria-pressed={previewOn} onClick={()=>setPreviewOn(!previewOn)}
-          className="inline-flex items-center gap-1 px-gutter-md py-2 rounded-sm bg-lavender-container text-on-lavender-container border border-lavender-accent font-label text-label-sm hover:opacity-90"><span className="material-symbols-outlined text-[16px]" aria-hidden="true">article</span>Live Preview</button>
-        <button type="button" disabled={!acceptedIdx.length||saving} onClick={saveVersion}
+          className="inline-flex items-center gap-1 px-gutter-md py-2 rounded-sm bg-lavender-container text-on-lavender-container border border-lavender-accent font-label text-label-sm hover:opacity-90"><IconFileText size={16} aria-hidden="true" />Live Preview</button>
+        {!resume.sample && <><button type="button" disabled={!acceptedIdx.length||saving} onClick={saveVersion}
           className="px-gutter-md py-2 rounded-sm bg-ink-primary text-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm hover:opacity-90 disabled:opacity-50">{saving?'Saving…':'Save new version'}</button>
         <button type="button" onClick={()=>doExport('pdf')}
-          className="px-gutter-md py-2 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-light-grey inline-flex items-center gap-1"><Download size={13}/>Export resume</button>
+          className="px-gutter-md py-2 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-light-grey inline-flex items-center gap-1"><Download size={13}/>Export resume</button></>}
       </div>
     </section>
 
@@ -616,7 +618,7 @@ export function Improve({suggestions, resume, text, apply}) {
     {/* Save confirmation banner */}
     {saved && (
       <div role="status" className="bg-success-container border-2 border-success rounded-md p-gutter-md flex items-center justify-between animate-slide-in">
-        <span className="flex items-center gap-gutter-sm"><span className="material-symbols-outlined text-on-success-container text-[20px]" aria-hidden="true">check_circle</span><span className="font-body text-body-md text-on-success-container">Your updated resume has been saved.</span></span>
+        <span className="flex items-center gap-gutter-sm"><IconCircleCheck size={20} aria-hidden="true" /><span className="font-body text-body-md text-on-success-container">Your updated resume has been saved.</span></span>
         <span className="font-label text-label-sm text-on-success-container">v{resume.version+1} created</span>
       </div>
     )}
@@ -782,7 +784,7 @@ export function Interview({questions, feedback}) {
           </div>
           <button type="button" onClick={()=>{ if(timerOn){setTimerState({i:index,on:false});} else {setTimer({i:index,left:120});setTimerState({i:index,on:true});} }}
             className={'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-sm border font-mono text-label-sm tabular-nums ' + (timerOn?'bg-ink-primary text-white-panel border-border-ink':'bg-yellow-container border-border-ink text-on-yellow-container hover:bg-yellow-accent')}>
-            <span className="material-symbols-outlined text-[14px]" aria-hidden="true">timer</span>{mm}:{ss}
+            <IconTimer size={14} aria-hidden="true" />{mm}:{ss}
           </button>
         </div>
         <label htmlFor="answer-input" className="sr-only">Your interview answer</label>
@@ -805,7 +807,7 @@ export function Interview({questions, feedback}) {
             {asking?'Reviewing…':'Submit answer'}</button>
           <button type="button" onClick={()=>select((index+1)%questions.length)}
             className="inline-flex items-center gap-1 px-gutter-md py-2.5 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-lavender-container">
-            Next question<span className="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_forward</span></button>
+            Next question<IconArrowRight size={16} aria-hidden="true" /></button>
         </div>
       </div>
     </section>

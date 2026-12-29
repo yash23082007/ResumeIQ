@@ -98,17 +98,6 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
   * { transition-duration: 0.01ms !important; }
 }
 
-/* Material Symbols icon font (mockup parity) */
-.material-symbols-outlined { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24; }
-/* Google's icon stylesheet sets font-size:24px unlayered and loads after our
-   bundle, so it beats Tailwind's layered text-[Npx] utilities. Restore the
-   intended sizes with higher-specificity unlayered rules. */
-.material-symbols-outlined.text-\[14px\] { font-size: 14px; }
-.material-symbols-outlined.text-\[16px\] { font-size: 16px; }
-.material-symbols-outlined.text-\[18px\] { font-size: 18px; }
-.material-symbols-outlined.text-\[20px\] { font-size: 20px; }
-.material-symbols-outlined.text-\[22px\] { font-size: 22px; }
-
 /* ── Token collisions with legacy globals.css ───────────────────────────
    globals.css :root defines --font-display/--font-sans/--font-mono and
    --radius-sm/--radius-md as unlayered vars, which beat Tailwind's layered

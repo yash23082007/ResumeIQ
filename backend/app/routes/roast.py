@@ -11,7 +11,7 @@ HTTP 503 — there is no local or hardcoded fallback.
 import logging
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import Body, APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -39,6 +39,7 @@ class RoastRequest(BaseModel):
 @limiter.limit("10/minute")
 def roast_resume(request: Request, response: Response,
     resume_id: str,
+    jobDescription: str = Body("", embed=True, max_length=6000),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -47,7 +48,7 @@ def roast_resume(request: Request, response: Response,
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
 
     try:
-        result = generate_roast(resume.rawText or "")
+        result = generate_roast(resume.rawText or "", jobDescription)
     except ProviderUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

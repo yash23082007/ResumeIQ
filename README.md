@@ -2,7 +2,7 @@
 
 ResumeIQ helps you review a resume, decide which edits to keep, and practice for an interview. The React interface runs on Next.js. FastAPI handles accounts, document parsing, external provider requests, and revision history.
 
-**No model runs in the browser or on the application server.** All feedback comes from free-tier external APIs — Groq first, then Google Gemini, then OpenRouter — or a Groq key you supply yourself (BYOK). You can upload, correct, and export a resume without any API key.
+**No model runs in the browser or on the application server.** The signed-out sample uses clearly labeled examples in memory. Personalized feedback comes from free-tier external APIs — Groq first, then Google Gemini, then OpenRouter — or a Groq key you supply yourself (BYOK). You can upload, correct, and export a resume without any API key.
 
 | Mode | What you get | What the server checks |
 | --- | --- | --- |
@@ -111,7 +111,15 @@ Build the frontend from `frontend/` with `npm ci` and `npm run build`. Set the A
 
 ### Frontend on Vercel
 
-[vercel.json](frontend/vercel.json) marks the project as Next.js and installs with `npm ci`. Import the `frontend/` directory as a new Vercel project (framework preset: Next.js, build command `npm run build`, output default). Before building, set `NEXT_PUBLIC_API_URL` to the deployed API origin **without** `/api/v1` (for example `https://resumeiq-api.onrender.com`), or leave it empty and set `BACKEND_ORIGIN` so the Next.js rewrite proxies `/api/v1/*` to the API. Then add the Vercel domain to `CORS_ORIGINS` on the API and redeploy. Sign-in uses SameSite cookies; if sign-in fails behind the Vercel proxy, confirm the API sees the Vercel origin in `CORS_ORIGINS` and that cookies are `Secure` over HTTPS.
+[vercel.json](frontend/vercel.json) marks the project as Next.js and installs with `npm ci`. Import the `frontend/` directory as a new Vercel project (framework preset: Next.js, build command `npm run build`, output default). Set `BACKEND_ORIGIN` to the deployed HTTPS API origin before building. The browser always uses the same-site `/api/v1` proxy. The older `NEXT_PUBLIC_API_URL` setting still works as a fallback. Add the exact frontend origin to the backend’s `CORS_ORIGINS`. Run migrations through revision 0003 before starting the updated server.
+
+### Optional account services
+
+Set `PUBLIC_APP_URL` to a frontend origin in `CORS_ORIGINS`, with no trailing slash. Only configured options appear on the email sign-in page.
+
+- Recovery uses SMTP over TLS. Set `SMTP_HOST`, `SMTP_PORT` (default 465), `SMTP_FROM`, and the server-side `SMTP_USERNAME` and `SMTP_PASSWORD` as needed. Reset links expire after 15 minutes. Changing a password invalidates earlier sessions.
+- Google sign-in uses `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. GitHub uses `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Register the matching callback at `PUBLIC_APP_URL/api/v1/auth/oauth/google/callback` or `PUBLIC_APP_URL/api/v1/auth/oauth/github/callback`. Keep secrets on the API server. A new provider identity cannot automatically link to an existing email account.
+- Production requires HTTPS, PostgreSQL, database storage and a unique signing key. Make sure the API deployment points to this backend revision. Local migrations do not update remote services.
 
 ## Verification
 

@@ -1,6 +1,8 @@
 'use client';
 
+import {ArrowLeft as IconArrowLeft, FileUp as IconFileUp, Flame as IconFlame, Folder as IconFolder, House as IconHouse, SlidersHorizontal as IconSlidersHorizontal, WandSparkles as IconWandSparkles} from 'lucide-react';
 import {useContext, useEffect, useRef, useState} from 'react';
+import {useRouter} from 'next/navigation';
 import Link from 'next/link';
 import {
   X, ArrowUpRight, Download,
@@ -8,6 +10,7 @@ import {
 } from 'lucide-react';
 import {AuthContext} from '@/context/AuthContext';
 import api, {authAPI, resumeAPI, exportAPI, getApiErrorMessage} from '@/services/api';
+import {sampleResult, sampleFeedback} from '@/services/sample';
 import {Review, Improve, Interview} from '@/components/ReviewTools';
 import {PixelClusterLeft, PixelPillar, PixelClusterRight} from '@/components/PixelArt';
 
@@ -16,12 +19,12 @@ const SAMPLE_JD = 'Senior Backend Engineer — Python, FastAPI, PostgreSQL, AWS.
 const modes = [
   {
     id:'roast', title:'Roast my resume', tag:'BE HONEST.', cta:'Get brutally honest feedback',
-    icon:<span className="material-symbols-outlined text-[20px]" aria-hidden="true">local_fire_department</span>, iconBox:'bg-orange-accent text-ink-primary',
+    icon:<IconFlame size={20} aria-hidden="true" />, iconBox:'bg-orange-accent text-ink-primary',
     selected:'bg-orange-container', meta:['01 / RESUME REVIEW','Let\u2019s be brutally honest.','Good resumes get noticed. Great resumes make an impression. Let\u2019s see where yours stands.']
   },
   {
     id:'improve', title:'Improve my resume', tag:'MAKE IT BETTER.', cta:'Refine my resume',
-    icon:<span className="material-symbols-outlined text-[20px]" aria-hidden="true">auto_fix_high</span>, iconBox:'bg-yellow-accent text-ink-primary',
+    icon:<IconWandSparkles size={20} aria-hidden="true" />, iconBox:'bg-yellow-accent text-ink-primary',
     selected:'bg-yellow-container', meta:['02 / RESUME REFINEMENT','Make every word count.','Review the suggestions. Keep what works. Reject what doesn\u2019t.']
   },
   {
@@ -34,6 +37,7 @@ const modes = [
 const providerNames = {groq:'Groq',gemini:'Gemini',openrouter:'OpenRouter'};
 
 export default function ReviewDesk(){
+  const router = useRouter();
   const {user, login, logout, authLoading} = useContext(AuthContext);
   const [modal, show] = useState('');
   const [register, setRegister] = useState(false);
@@ -92,6 +96,10 @@ export default function ReviewDesk(){
     return ()=>window.removeEventListener('keydown',onKey);
   },[]);
 
+  useEffect(()=>{
+    if(error && !modal) document.querySelector('main [role="alert"]')?.scrollIntoView({block:'nearest'});
+  },[error,modal]);
+
   function endParseSteps(){
     (stepTimer.current||[]).forEach(clearTimeout);
     stepTimer.current=null;
@@ -111,17 +119,16 @@ export default function ReviewDesk(){
     return ()=>clearTimeout(t);
   },[job,text,resumeId]);
 
-  function open(doc){
+  function open(doc, preserveSelection=false){
     setResume(doc);
     edit(doc?.rawText || '');
     setResult(null);
-    choose('');
-    setJob('');
+    if(!preserveSelection){choose('');setJob('');}
     setAts(null);
     setExtractedOpen(true);
     show('');
     fail('');
-    window.history.replaceState(null,'',doc?'/?resume='+encodeURIComponent(doc.id):'/');
+    window.history.replaceState(null,'',doc?.id?'/?resume='+encodeURIComponent(doc.id):'/');
     window.scrollTo(0,0);
   }
 
@@ -137,10 +144,10 @@ export default function ReviewDesk(){
     }
   },[authLoading,user]);
 
-  async function run(label,action){
+  async function run(label,action,propagate=false){
     if(busy) return;
     wait(label);fail('');
-    try{await action()}catch(e){fail(getApiErrorMessage(e))}
+    try{await action()}catch(e){if(propagate) throw e;fail(getApiErrorMessage(e))}
     finally{endParseSteps();wait('')}
   }
 
@@ -149,7 +156,7 @@ export default function ReviewDesk(){
   function authenticate(event){
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    run('Signing in', async()=>{
+    run(register?'Creating account':'Signing in', async()=>{
       const {data} = await authAPI[register?'register':'login'](fields.get('email'),fields.get('password'));
       login(data.user);
       const file = pendingFile;
@@ -159,6 +166,7 @@ export default function ReviewDesk(){
   }
   function select(file){
     if(!file||busy) return;
+    if(!file.size){fail('This file is empty. Choose a resume with text.');return;}
     if(file.size>10*1024**2 || !/\.(pdf|docx|txt)$/i.test(file.name)){
       fail('Choose a PDF, DOCX or TXT file up to 10 MB.');return;
     }
@@ -173,17 +181,21 @@ export default function ReviewDesk(){
     run('Reading resume',()=>upload(file));
   }
   async function useSample(){
-    try{
-      const blob = await (await fetch('/sample-resume.txt')).blob();
-      select(new File([blob],'sample_resume.txt',{type:'text/plain'}));
-    }catch{ fail('Could not load the sample resume.'); }
+    await run('Loading sample',async()=>{
+      const response=await fetch('/sample-resume.txt');
+      if(!response.ok) throw new Error('Could not load the sample resume. Try again.');
+      const rawText=await response.text();
+      if(user) return upload(new File([rawText],'sample_resume.txt',{type:'text/plain'}));
+      open({sample:true,fileName:'sample_resume.txt',rawText,version:1},true);
+      setExtractedOpen(false);
+    });
   }
-  async function upload(file){open((await resumeAPI.upload(file)).data)}
+  async function upload(file){open((await resumeAPI.upload(file)).data,true)}
   function selectMode(next){
     if(mode!==next) setResult(null);
     choose(next);
     if(next==='interview/questions') setJdOpen(true);
-    if(!resume) fileInput.current.click();
+    if(!resume) document.getElementById('upload-area')?.scrollIntoView({block:'center'});
   }
   async function save(){
     if(text===resume.rawText)return resume;
@@ -192,12 +204,13 @@ export default function ReviewDesk(){
     window.history.replaceState(null,'','/?resume='+data.id);
     return data;
   }
-  function generate(nextMode){
+  function generate(nextMode, selectedPersona=persona){
     const m = nextMode || mode;
     if(!m) return;
+    if(resume?.sample){setResult(sampleResult(m,selectedPersona));return;}
     run('Requesting feedback',async()=>{
       const doc=await save();
-      const {data}=await api.post('/resumes/'+doc.id+'/'+m,m.startsWith('interview')?{jobDescription:job,persona}:{},options);
+      const {data}=await api.post('/resumes/'+doc.id+'/'+m,m.startsWith('interview')?{jobDescription:job,persona:selectedPersona}:{jobDescription:job},options);
       setResult(data);
     });
   }
@@ -235,17 +248,17 @@ export default function ReviewDesk(){
   </div>;
 
   const navLinks = <>
-    <Link href="/" aria-current="page" onClick={()=>{setResult(null);setMode('');}} className="px-gutter-sm py-1.5 rounded-sm bg-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm text-ink-primary">Home</Link>
+    <Link href="/" aria-current="page" onClick={()=>{setResult(null);choose('');}} className="px-gutter-sm py-1.5 rounded-sm bg-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm text-ink-primary">Home</Link>
     <Link href="/dashboard" className="px-gutter-sm py-1.5 rounded-sm font-label text-label-sm text-secondary-text hover:text-ink-primary transition-colors">My Resumes</Link>
   </>;
 
   const activeMode = modes.find(m=>m.id===mode);
 
-  return <div className="min-h-[1024px] bg-warm-bg text-ink-primary font-body flex flex-col pb-20 md:pb-0">
+  return <div className="min-h-screen bg-warm-bg text-ink-primary font-body flex flex-col pb-20 md:pb-0">
     {/* Top navigation */}
     <header className="relative z-20 max-w-6xl w-full mx-auto px-gutter-md md:px-gutter-lg h-16 flex items-center justify-between">
       <div className="flex items-center gap-gutter-lg">
-        <Link href="/" onClick={()=>{setResult(null);setMode('');}} className="flex items-center gap-gutter-sm" aria-label="ResumeIQ home">
+        <Link href="/" onClick={()=>{setResult(null);choose('');}} className="flex items-center gap-gutter-sm" aria-label="ResumeIQ home">
           <span className="w-8 h-8 rounded-sm bg-ink-primary text-white-panel border-2 border-border-ink flex items-center justify-center font-mono text-label-lg font-bold">IQ</span>
           <span className="font-headline text-title-md text-ink-primary">ResumeIQ</span>
         </Link>
@@ -282,16 +295,16 @@ export default function ReviewDesk(){
           <input hidden type="file" ref={fileInput} accept=".pdf,.docx,.txt" aria-label="Resume file" onChange={e=>{select(e.target.files[0]);e.target.value=''}}/>
 
           {/* Dropzone */}
-          <div
+          <div id="upload-area"
             className={'border-2 border-dashed rounded-md p-gutter-lg flex flex-col items-center justify-center text-center gap-gutter-md transition-colors ' + (drag ? 'border-border-ink bg-yellow-container offset-shadow-sm' : 'border-border-ink bg-warm-bg')}
             onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)}
             onDrop={e=>{e.preventDefault();setDrag(false);select(e.dataTransfer.files[0])}}>
             {!resume ? (
               <div className="flex flex-col items-center gap-gutter-sm">
-                <div className="w-11 h-11 rounded-sm bg-white-panel border border-border-ink flex items-center justify-center"><span className="material-symbols-outlined text-ink-primary text-[22px]" aria-hidden="true">upload_file</span></div>
+                <div className="w-11 h-11 rounded-sm bg-white-panel border border-border-ink flex items-center justify-center"><IconFileUp size={22} aria-hidden="true" /></div>
                 <div>
                   <h2 className="font-headline text-headline-md text-ink-primary">Drop your resume here.</h2>
-                  <p className="font-body text-body-md text-secondary-text mt-0.5">Give us your existing resume. We&apos;ll take it from here.</p>
+                  <p className="font-body text-body-md text-secondary-text mt-0.5">{user?'Choose a resume to save in your workspace.':'Sign in to save your file or try the sample without an account.'}</p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-gutter-sm mt-1">
                   <button type="button" className="px-gutter-md py-2 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm hover:opacity-90" onClick={()=>fileInput.current.click()}>Browse files</button>
@@ -301,7 +314,7 @@ export default function ReviewDesk(){
               </div>
             ) : (
               <div className="w-full flex flex-col items-center gap-gutter-sm">
-                <div className="w-full max-w-lg bg-white-panel border border-border-ink rounded-md offset-shadow-sm p-gutter-md flex items-center justify-between gap-gutter-md">
+                <div className="w-full max-w-lg bg-white-panel border border-border-ink rounded-md offset-shadow-sm p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
                   <div className="flex items-center gap-gutter-md min-w-0">
                     <span className="w-10 h-11 shrink-0 rounded-sm bg-orange-accent text-ink-primary border border-border-ink flex items-center justify-center font-mono text-label-sm font-bold">{fileExt.slice(0,4)}</span>
                     <div className="text-left min-w-0">
@@ -314,10 +327,11 @@ export default function ReviewDesk(){
                     <button type="button" aria-label="Remove file" onClick={resetDesk} className="w-8 h-8 rounded-sm bg-light-grey border border-border-ink flex items-center justify-center hover:bg-error-container"><X size={16}/></button>
                   </div>
                 </div>
-                <p className="font-label text-label-sm text-secondary-text">Drop another file to replace it</p>
+                <p className="font-label text-label-sm text-secondary-text">{resume.sample?'Interactive demo · Example feedback, no data saved.':'Drop another file to replace it'}</p>
               </div>
             )}
 
+            {!modal && (busy || error) && message}
             {/* 3-step parsing sequence */}
             {parseStep>=0 && (
               <div className="w-full max-w-lg bg-white-panel border-2 border-border-ink rounded-md offset-shadow-sm p-gutter-md flex flex-col gap-gutter-sm text-left" aria-live="polite">
@@ -345,13 +359,13 @@ export default function ReviewDesk(){
               </div>
               {(resume.truncated||resume.parsedJson?.layout?.truncated) && <p className="font-label text-label-sm text-on-yellow-container bg-yellow-container border border-border-ink rounded-sm px-gutter-sm py-1">Only the first 12,000 characters were extracted. Exports include this excerpt only.</p>}
               <textarea
-                rows={8} aria-label="Extracted resume text" maxLength={12000}
+                readOnly={!!resume.sample} rows={8} aria-label="Extracted resume text" maxLength={12000}
                 className="w-full rounded-sm border border-border-ink bg-white-panel font-mono text-body-sm text-ink-primary p-gutter-sm focus:border-ink-primary"
                 value={text} onChange={e=>{edit(e.target.value);setResult(null)}}/>
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 <small className="font-label text-label-sm text-secondary-text">{text.length.toLocaleString('en-US')} / 12,000 characters</small>
                 <div className="flex flex-wrap items-center gap-gutter-xs">
-                  {dirty
+                  {resume.sample ? null : dirty
                     ? <button className="px-gutter-md py-1.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm disabled:opacity-50" disabled={!text.trim()||!!busy} onClick={()=>run('Saving',save)}>Save corrections</button>
                     : <>
                         {['pdf','docx','txt'].map(f=><button key={f} onClick={()=>download(f)} className="px-2.5 py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm text-ink-primary hover:bg-light-grey inline-flex items-center gap-1"><Download size={13}/>{f.toUpperCase()}</button>)}
@@ -366,11 +380,12 @@ export default function ReviewDesk(){
             </div>
           )}
 
+          {!resume?.sample && <>
           {/* JD toggle */}
           <div className="flex flex-col gap-gutter-sm">
             <div className="flex items-center justify-between">
               <button type="button" aria-expanded={jdOpen} onClick={()=>setJdOpen(!jdOpen)} className="inline-flex items-center gap-1.5 font-label text-label-sm text-secondary-text hover:text-ink-primary transition-colors">
-                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">tune</span>
+                <IconSlidersHorizontal size={16} aria-hidden="true" />
                 <span>Tailor to a job description (optional)</span>
               </button>
               {job.trim() && <span className="font-mono text-label-sm text-on-success-container bg-success-container px-2 py-0.5 rounded-sm border border-success">Role attached</span>}
@@ -407,6 +422,7 @@ export default function ReviewDesk(){
             )}
           </div>
 
+          </>}
           {/* Workflow cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md items-stretch">
             {modes.map(m=>{
@@ -431,11 +447,11 @@ export default function ReviewDesk(){
 
           {/* Continue row */}
           <div className="flex items-center justify-between pt-gutter-xs border-t border-light-outline-variant">
-            <span className="font-label text-label-sm text-secondary-text">pick one to continue</span>
+            <span className="font-label text-label-sm text-secondary-text">{!mode?'Choose a workflow':!resume?'Choose a file or try the sample':!text.trim()?'Add resume text':activeMode.cta}</span>
             <button type="button" disabled={!canContinue} aria-label="Continue to selected workflow"
               onClick={()=>generate()}
-              className={'w-10 h-10 rounded-sm border border-border-ink flex items-center justify-center transition-colors ' + (canContinue?'bg-ink-primary text-white-panel offset-shadow-sm hover:opacity-90':'bg-light-grey text-secondary-text opacity-60 cursor-not-allowed')}>
-              <ArrowUpRight size={20}/>
+              className={'h-10 px-3 gap-1 rounded-sm border border-border-ink flex items-center justify-center transition-colors ' + (canContinue?'bg-ink-primary text-white-panel offset-shadow-sm hover:opacity-90':'bg-light-grey text-secondary-text opacity-60 cursor-not-allowed')}>
+              Continue <ArrowUpRight size={18}/>
             </button>
           </div>
         </section>
@@ -445,11 +461,14 @@ export default function ReviewDesk(){
           <span>% : t ;</span><span>[ x ]</span><span>S · o · t</span><span>:: %</span>
         </div>
 
-        {!modal && (busy || error) && message}
         </>)}
 
         {/* Result */}
         {result && activeMode && (<>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            {mode!=='roast' && <button onClick={backToDesk} className="font-label underline">Back to Desk</button>}
+            {resume.sample && <span className="font-label text-label-sm">Sample walkthrough · Illustrative feedback only</span>}
+          </div>
           <section ref={output} className="flex flex-col md:flex-row md:items-end justify-between gap-gutter-md border-b-2 border-border-ink pb-gutter-lg animate-fade-up">
             <div>
               <span className={'font-label text-label-sm uppercase px-2 py-0.5 rounded-sm border ' + (mode==='roast'?'bg-orange-container text-on-orange-container border-orange-accent':mode==='improve'?'bg-yellow-container text-on-yellow-container border-border-ink':'bg-lavender-container text-on-lavender-container border-lavender-accent')}>{activeMode.meta[0]}</span>
@@ -462,7 +481,7 @@ export default function ReviewDesk(){
                 <div role="group" aria-label="Interviewer persona" className="inline-flex flex-wrap gap-1 bg-white-panel border-2 border-border-ink rounded-sm p-1 offset-shadow-sm">
                   {[['staff','Staff Eng'],['manager','Eng Manager'],['recruiter','Recruiter']].map(([k,label])=>(
                     <button key={k} type="button" data-persona={k} aria-pressed={persona===k} disabled={!!busy}
-                      onClick={()=>{setPersona(k); if(result?.questions){ choose('interview/questions'); generate('interview/questions'); }}}
+                      onClick={()=>{setPersona(k); if(result?.questions){ choose('interview/questions'); generate('interview/questions',k); }}}
                       className={'px-2.5 py-1 rounded-sm font-label text-label-sm disabled:opacity-50 ' + (persona===k?'bg-ink-primary text-white-panel':'bg-warm-bg text-ink-primary hover:bg-lavender-container')}>
                       {label}
                     </button>
@@ -472,7 +491,7 @@ export default function ReviewDesk(){
             ) : mode==='roast' ? (
               <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
                 <span className="px-gutter-sm py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm text-ink-primary">{resume.fileName}</span>
-                <button type="button" onClick={backToDesk} className="inline-flex items-center gap-1 px-gutter-md py-1.5 rounded-sm bg-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm text-ink-primary hover:bg-light-grey"><span className="material-symbols-outlined text-[16px]" aria-hidden="true">arrow_back</span>Back to Desk</button>
+                <button type="button" onClick={backToDesk} className="inline-flex items-center gap-1 px-gutter-md py-1.5 rounded-sm bg-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm text-ink-primary hover:bg-light-grey"><IconArrowLeft size={16} aria-hidden="true" />Back to Desk</button>
               </div>
             ) : (
               <span className="px-gutter-sm py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm text-ink-primary self-start md:self-auto">{resume.fileName} · v{resume.version}</span>
@@ -481,10 +500,10 @@ export default function ReviewDesk(){
           {!modal && (busy || error) && message}
           <div className="mt-gutter-lg flex flex-col gap-gutter-lg animate-fade-up">
             {result.items && <Review items={result.items} source={resume.rawText} axes={result.axes} onFixImprove={()=>{choose('improve');generate('improve')}}/>}
-            {result.suggestions && <Improve suggestions={result.suggestions} resume={resume} text={text} apply={edits=>run('Saving revision',async()=>{
+            {result.suggestions && <Improve suggestions={result.suggestions} resume={resume} text={text} apply={resume.sample ? undefined : edits=>run('Saving revision',async()=>{
               open((await api.post('/resumes/'+resume.id+'/improve/apply',{edits})).data);
-            })}/>}
-            {result.questions && <Interview questions={result.questions} feedback={(answer,done)=>run('Reviewing answer',async()=>{
+            },true)}/>}
+            {result.questions && <Interview key={persona} questions={result.questions} feedback={resume.sample ? (answer,done)=>done(sampleFeedback(answer.answer)) : (answer,done)=>run('Reviewing answer',async()=>{
               done((await api.post('/resumes/'+resume.id+'/interview/feedback',{...answer,jobDescription:job},options)).data);
             })}/>}
           </div>
@@ -494,12 +513,12 @@ export default function ReviewDesk(){
 
     {/* Mobile bottom nav */}
     <nav aria-label="Mobile navigation" className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white-panel border-t-2 border-border-ink h-16 px-gutter-lg flex items-center justify-around">
-      <Link href="/" onClick={()=>{setResult(null);setMode('');}} aria-current="page" className="flex flex-col items-center gap-0.5 text-ink-primary"><span className="material-symbols-outlined text-[22px]" aria-hidden="true">home</span><span className="font-label text-label-sm">Home</span></Link>
-      <Link href="/dashboard" className="flex flex-col items-center gap-0.5 text-secondary-text"><span className="material-symbols-outlined text-[22px]" aria-hidden="true">folder</span><span className="font-label text-label-sm">My Resumes</span></Link>
+      <Link href="/" onClick={()=>{setResult(null);choose('');}} aria-current="page" className="flex flex-col items-center gap-0.5 text-ink-primary"><IconHouse size={22} aria-hidden="true" /><span className="font-label text-label-sm">Home</span></Link>
+      <Link href="/dashboard" className="flex flex-col items-center gap-0.5 text-secondary-text"><IconFolder size={22} aria-hidden="true" /><span className="font-label text-label-sm">My Resumes</span></Link>
     </nav>
 
     {/* Dialogs */}
-    <dialog ref={dialog} onCancel={close} aria-labelledby="modal-title" className="rounded-lg border-2 border-border-ink bg-white-panel p-0 w-[min(480px,92vw)] offset-shadow backdrop:bg-ink-primary/40">
+    <dialog style={{margin:"auto"}} ref={dialog} onCancel={close} aria-labelledby="modal-title" className="rounded-lg border-2 border-border-ink bg-white-panel p-0 w-[min(480px,92vw)] offset-shadow backdrop:bg-ink-primary/40">
       <div className="p-gutter-lg flex flex-col gap-gutter-md">
         <div className="flex items-center justify-between border-b-2 border-border-ink pb-gutter-sm">
           <h2 id="modal-title" className="font-headline text-headline-md text-ink-primary">{modal==='Sign in'&&register?'Create free account':modal==='Menu'?'Menu':modal}</h2>
@@ -519,15 +538,16 @@ export default function ReviewDesk(){
             <input type="password" name="password" required minLength={8} placeholder="At least 8 characters" autoComplete={register?'new-password':'current-password'} className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary"/></label>
           <button className="px-gutter-md py-2.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm hover:opacity-90 disabled:opacity-50" disabled={!!busy}>{register?'Create account':'Sign in'}</button>
           <button type="button" className="font-label text-label-sm text-secondary-text underline" onClick={()=>{setRegister(!register);fail('')}}>{register?'Already registered? Sign in':'Create free account'}</button>
+          {!register && <Link className="text-center underline font-label text-label-sm" href="/auth">More sign-in options</Link>}
         </form>}
         {modal==='Quick switch' && (()=>{
           const q = quickQuery.trim().toLowerCase();
           const actions = [
-            {n:'02', label:'Roast My Resume', hint:'Brutally honest feedback', run:()=>{close(); if(resume){choose('roast');generate('roast');} else fileInput.current.click();}},
-            {n:'03', label:'Improve My Resume', hint:'Sharper bullets & wording', run:()=>{close(); if(resume){choose('improve');generate('improve');} else fileInput.current.click();}},
-            {n:'04', label:'AI Interview', hint:'Mock interview practice', run:()=>{close(); if(resume){choose('interview/questions');setJdOpen(true);generate('interview/questions');} else fileInput.current.click();}},
-            {n:'05', label:'My Resumes', hint:'Saved versions', run:()=>{close();window.location.href='/dashboard';}},
-            {n:'06', label:'Account Settings', hint:user?'Manage data & privacy':'Sign in first', run:()=>{close();window.location.href=user?'/settings':'/auth';}},
+            {n:'02', label:'Roast My Resume', hint:'Brutally honest feedback', run:()=>{close(); if(resume){choose('roast');generate('roast');} else selectMode('roast');}},
+            {n:'03', label:'Improve My Resume', hint:'Sharper bullets & wording', run:()=>{close(); if(resume){choose('improve');generate('improve');} else selectMode('improve');}},
+            {n:'04', label:'AI Interview', hint:'Mock interview practice', run:()=>{close(); if(resume){choose('interview/questions');setJdOpen(true);generate('interview/questions');} else selectMode('interview/questions');}},
+            {n:'05', label:'My Resumes', hint:'Saved versions', run:()=>{close();router.push('/dashboard');}},
+            {n:'06', label:'Account Settings', hint:user?'Manage data & privacy':'Sign in first', run:()=>{close();router.push(user?'/settings':'/auth');}},
           ].filter(a=>!q || a.label.toLowerCase().includes(q) || a.n.includes(q));
           return (
             <div className="flex flex-col gap-gutter-sm">
@@ -549,7 +569,7 @@ export default function ReviewDesk(){
         {modal==='Account' && <div className="flex flex-col gap-gutter-md">
           <p className="font-body text-body-md text-ink-primary">{user?.email}</p>
           <Link href="/settings" onClick={close} className="font-label text-label-sm text-ink-primary underline">Account settings</Link>
-          <button onClick={()=>{logout();setKey('');resetDesk();close()}} className="text-left font-label text-label-sm text-on-error-container">Sign out</button>
+          <button onClick={()=>run('Signing out',async()=>{await logout();setKey('');resetDesk();close()})} className="text-left font-label text-label-sm text-on-error-container">Sign out</button>
         </div>}
         {modal==='Provider settings' && <form onSubmit={e=>{e.preventDefault();setKey(new FormData(e.currentTarget).get('key').trim());close()}} className="flex flex-col gap-gutter-md">
           {providers?.map(p=><p key={p.provider} className="font-mono text-label-sm text-ink-primary">{providerNames[p.provider]||p.provider} · {p.model} · {p.status}</p>)}
