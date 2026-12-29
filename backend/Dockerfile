@@ -19,5 +19,5 @@ RUN mkdir -p /app/uploads
 
 EXPOSE 8000
 
-# Start Uvicorn
-CMD ["sh", "-c", "alembic upgrade head && uvicorn --no-access-log app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# Migrate (handles legacy unversioned schemas), then start Uvicorn
+CMD ["sh", "-c", "python migrate.py && uvicorn --no-access-log app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
