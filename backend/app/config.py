@@ -25,6 +25,17 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRATION_MINUTES: int = 1440  # 24 hours
 
+    PUBLIC_APP_URL: str = ""
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 465
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GITHUB_CLIENT_ID: str = ""
+    GITHUB_CLIENT_SECRET: str = ""
+
     # Uploads & Storage
     STORAGE_BACKEND: str = "local"
     UPLOAD_DIR: str = str(BASE_DIR / "uploads")
@@ -44,7 +55,7 @@ class Settings(BaseSettings):
     AI_CACHE_ENABLED: bool = True
 
     # CORS
-    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,https://resume-iq-sigma-rouge.vercel.app"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,https://resume-iq-sigma-rouge.vercel.app"
 
     model_config = SettingsConfigDict(
         env_file=ENV_PATH if ENV_PATH.exists() else None,
@@ -74,10 +85,14 @@ class Settings(BaseSettings):
             raise RuntimeError("Use STORAGE_BACKEND=database in production.")
         if self.is_prod and not self.DATABASE_URL.startswith(("postgres://", "postgresql://")):
             raise RuntimeError("Production requires PostgreSQL.")
+        # Provider model names only affect optional free-tier fallbacks — a bad
+        # value must not keep the whole API from booting. Warn and let the
+        # provider chain degrade instead.
+        import warnings
         if self.GROQ_MODEL not in ("openai/gpt-oss-20b", "openai/gpt-oss-120b"):
-            raise RuntimeError("Unsupported Groq model.")
+            warnings.warn(f"Unsupported Groq model '{self.GROQ_MODEL}'; Groq calls may fail.", stacklevel=2)
         if self.OPENROUTER_MODEL != "openrouter/free" and not self.OPENROUTER_MODEL.endswith(":free"):
-            raise RuntimeError("Use a free OpenRouter model.")
+            warnings.warn(f"OpenRouter model '{self.OPENROUTER_MODEL}' may not be free.", stacklevel=2)
 
 
 settings = Settings()
