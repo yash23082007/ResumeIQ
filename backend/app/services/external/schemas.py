@@ -51,7 +51,7 @@ class InterviewQuestion(Contract):
 
 
 class InterviewQuestionsResponse(Contract):
-    questions: list[InterviewQuestion] = Field(min_length=5, max_length=8)
+    questions: list[InterviewQuestion] = Field(min_length=3, max_length=8)
 
 
 class InterviewFeedback(Contract):
@@ -59,6 +59,7 @@ class InterviewFeedback(Contract):
     gaps: list[Text]
     grounded_evidence: list[Text] = Field(min_length=1)
     follow_up_question: Text
+    stronger_answer: Text | None = None
 
 
 _CLAIMS = re.compile(
@@ -118,6 +119,15 @@ def build_roast_response(items, resume_text):
         try:
             critique = RoastItem.model_validate(item)
             if critique.resume_quote not in resume_text:
+                raise ValueError
+            claim = " ".join([critique.category, critique.title, critique.critique]).lower()
+            if "chronolog" in claim or "date order" in claim:
+                # Only flag order if job date ranges show a newer role after an older one.
+                starts = re.findall(r"\b((?:19|20)\d\d)\s*(?:[-–—]|to)\s*(?:present|current|(?:19|20)\d\d)", resume_text, re.I)
+                if not any(a < b for a, b in zip(starts, starts[1:])):
+                    raise ValueError
+            if re.search(r"\b(helped|assisted|supported)\b", critique.resume_quote, re.I) and re.search(
+                    r"(?:no|not|missing|without|lacks?|isn't|isn’t)\s+(?:an? )?(?:action )?verb", claim):
                 raise ValueError
             accepted.append(critique.model_dump())
         except ValueError:

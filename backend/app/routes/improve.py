@@ -1,5 +1,5 @@
 """
-ResumeIQ — Improve My Resume routes (external LLM only)
+ResumeIQ — Improve My Resume routes (verified suggestions)
 
 POST /resumes/{resume_id}/improve           -> generate validated edits
 POST /resumes/{resume_id}/improve/apply     -> apply accepted edits, new version
@@ -39,6 +39,7 @@ class ApplyImproveRequest(BaseModel):
 @limiter.limit("10/minute")
 def improve_resume(request: Request, response: Response,
     resume_id: str,
+    fresh: bool = Body(False, embed=True),
     jobDescription: str = Body("", embed=True, max_length=6000),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -48,7 +49,7 @@ def improve_resume(request: Request, response: Response,
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
 
     try:
-        result = generate_improve_suggestions(resume.rawText or "", jobDescription)
+        result = generate_improve_suggestions(resume.rawText or "", jobDescription, fresh=fresh)
     except ProviderUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

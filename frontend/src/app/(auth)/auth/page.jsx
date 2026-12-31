@@ -130,12 +130,12 @@ export default function LoginPage() {
 
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-label text-label-sm uppercase text-ink-primary">Password</span>
+                    <label htmlFor="login-password" className="font-label text-label-sm uppercase text-ink-primary">Password</label>
 
                   </div>
                   <div className="relative">
                     <input
-                      type={showPw ? 'text' : 'password'}
+                      id="login-password" type={showPw ? 'text' : 'password'}
                       autoComplete="current-password"
                       placeholder="Enter your password"
                       value={password}

@@ -11,7 +11,7 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
-  const { user, logout, isMounted } = useContext(AuthContext);
+  const { user, logout, isMounted, authLoading } = useContext(AuthContext);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 20);
@@ -53,7 +53,7 @@ export default function Navbar() {
           </ul>
 
           <div className="navbar-actions">
-            {isMounted && user ? (
+            {authLoading?<span className="w-24 h-9 bg-light-grey rounded-sm" aria-label="Loading account"/>:isMounted && user ? (
               <>
               <Link href="/dashboard" className="btn btn-secondary btn-sm" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <LayoutDashboard size={14} /> Dashboard
@@ -113,7 +113,7 @@ export default function Navbar() {
         ))}
 
         <div style={{ marginTop: 'auto', paddingTop: 24, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {isMounted && user ? (
+          {authLoading?<span className="w-24 h-9 bg-light-grey rounded-sm" aria-label="Loading account"/>:isMounted && user ? (
             <Link href="/dashboard" className="btn btn-primary" onClick={() => setMobileOpen(false)}>
               Workspace Dashboard <ArrowRight size={14} />
             </Link>

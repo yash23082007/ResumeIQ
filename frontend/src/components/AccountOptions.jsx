@@ -21,7 +21,8 @@ export default function AccountOptions({signup=false}) {
     {issue && <p role="alert" className="text-on-error-container text-body-sm">
       {issue==='existing'?'This email already has an account. Use the original sign-in method.':'Provider sign-in did not finish. Try again or use email.'}
     </p>}
-    {!signup && options.recovery && <Link className="text-center underline font-label text-label-sm" href="/auth/reset">Forgot password?</Link>}
+    {!signup && <Link className="text-center underline font-label text-label-sm" href="/auth/reset">Forgot password?</Link>}
+    {!signup&&options.recovery===false&&<p className="text-body-sm text-center">Email reset is currently unavailable.</p>}
     {options.providers?.map(provider=>names[provider] && (
       <a key={provider} className="py-2 rounded-sm border border-border-ink hover:bg-light-grey text-center font-label text-label-sm" href={'/api/v1/auth/oauth/'+provider}>
         Continue with {names[provider]}

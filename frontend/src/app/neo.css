@@ -123,3 +123,23 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-
 
 /* Page canvas defaults (mockup body) */
 body { background: #FAFAF8; color: #111111; }
+
+.desk-action {
+  font: 500 13px/1.4 "IBM Plex Mono", monospace;
+  border: 1px solid #181818;
+  border-radius: 8px;
+  background: #fff;
+  color: #111;
+  padding: 8px 12px;
+}
+.desk-action:hover:not(:disabled) { background: #FEF8E2; }
+.desk-action:disabled { opacity: .55; }
+.desk-action:focus-visible { outline: 2px solid #8064E8; outline-offset: 2px; }
+.review-output { overflow-wrap: anywhere; }
+.review-output pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1250px) {
+  .desk-decoration { display: none; }
+}
+@media (max-width: 520px) {
+  .review-output .p-gutter-lg { padding: 14px; }
+}

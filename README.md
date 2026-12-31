@@ -2,13 +2,13 @@
 
 ResumeIQ helps you review a resume, decide which edits to keep, and practice for an interview. The React interface runs on Next.js. FastAPI handles accounts, document parsing, external provider requests, and revision history.
 
-**No model runs in the browser or on the application server.** The signed-out sample uses clearly labeled examples in memory. Personalized feedback comes from free-tier external APIs — Groq first, then Google Gemini, then OpenRouter — or a Groq key you supply yourself (BYOK). You can upload, correct, and export a resume without any API key.
+**No model runs in the browser or on the application server.** The signed-out sample uses labeled examples. Private PDF review and skill matching use browser rules. Improve can supplement sparse suggestions with source-checked wording rules. AI feedback comes from free-tier external APIs — Groq first, then Google Gemini, then OpenRouter — or a Groq key you supply yourself (BYOK). You can upload, correct, and export a resume without any API key.
 
 | Mode | What you get | What the server checks |
 | --- | --- | --- |
 | Roast My Resume | A ranked review with a filter for each severity and a link back to each passage | Each quote occurs verbatim in the submitted text |
 | Improve My Resume | Before-and-after edits you can accept or reject individually | Each replacement has a unique source span, avoids overlaps, and passes the numeric claim check |
-| AI Interview | Five to eight questions with competency tags, then feedback on each answer | Question evidence occurs in the resume or job description and quoted answer evidence occurs in your answer |
+| AI Interview | Three questions, structured coaching and a downloadable scorecard | Question evidence occurs in the resume or job description and quoted answer evidence occurs in your answer |
 
 ## Try it locally
 
@@ -45,9 +45,16 @@ npm ci
 npm run dev
 ```
 
-Open [localhost:3000](http://localhost:3000). Choose [sample_resume.txt](sample_resume.txt) or drop a text-based PDF, DOCX, or UTF-8 TXT file onto the desk. Sign in or create a free account. Check the extracted text before choosing a mode and submitting it.
+Open [localhost:3000](http://localhost:3000). Choose [sample_resume.txt](sample_resume.txt) or drop a text-based PDF, DOCX, or UTF-8 TXT file onto the desk. Signed-out PDFs are parsed locally. Sign in to upload and save versions. Check the extracted text before choosing a mode and submitting it.
 
 ### 3. Review and export
+
+- Open **Human vs. ATS** to compare evidence with extracted text. Missing skills jump to a possible passage for manual review. The skill list is a finite dictionary and adjacent terms can be related without being equivalent.
+- In Improve, use **Export resume** for the current draft including accepted edits. Copy LaTeX targets XeLaTeX. The dashboard downloads saved versions. Default pins one specific version to the first card. Delete removes only the named version.
+- The desk score averages five text heuristics. Ownership counts action-led bullets, clarity checks length and weak openings, metrics counts numeric evidence, impact looks for outcome wording, and ATS checks for email, phone and standard sections. These estimates are separate from background analyses.
+- The interview offers two minutes per answer or a five-minute challenge. The PNG omits names, resume details and answers.
+- Review URLs restore the document and session work in the same tab. Saved resumes require the owning account. A fresh session requires confirmation before sending text to AI. Close the tab or sign out to clear temporary work.
+
 
 - The file limit is 10 MiB. The parser keeps up to 12,000 characters. Scanned images need a text layer. Check columns and page boundaries after extraction.
 - Saving corrections or applying accepted edits creates a new version. Use **My resumes** to reopen an earlier one.
@@ -131,10 +138,12 @@ npm run lint
 npm run build
 ```
 
-The backend suite uses temporary SQLite storage and disables live provider keys. Its 30 tests exercise upload validation, evidence grounding, the numeric claim guard, provider fallback and caching, revision export, share links, and account deletion. They do not measure hiring outcomes or model quality.
+The backend suite uses temporary SQLite storage and disables live provider keys. Its tests exercise upload validation, evidence grounding, the numeric claim guard, provider fallback and caching, revision export, share links, and account deletion. They do not measure hiring outcomes or model quality.
 
 Frontend checks are `npm run lint` and `npm run build` in `frontend/`. The dev dependencies also include Playwright, axe-core, and Lighthouse for manual responsive and accessibility passes; they are not part of `npm run build`.
 
 To run a **live** smoke test with a confirmed free account, run `python backend/smoke.py` from the repository root. It sends synthetic data, prints rate headers and latency, and checks a repeated review for a cache hit. Leave caching enabled for this test.
 
-See the [API contract](REBUILD.md) for the main routes. All application endpoints use `/api/v1`.
+With a local server running, run `node tests/blueprint.mjs` from `frontend/`. Set `TEST_ORIGIN` for a non-default port. Install Playwright Chromium first if needed.
+
+See the [audit and implementation plan](IMPLEMENTATION.md). All application endpoints use `/api/v1`.

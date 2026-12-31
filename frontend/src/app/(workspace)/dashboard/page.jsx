@@ -1,6 +1,7 @@
 'use client';
 
-import {EllipsisVertical as IconEllipsisVertical, FileText as IconFileText, Folder as IconFolder, House as IconHouse, Plus as IconPlus} from 'lucide-react';
+import ResumeActions from '@/components/ResumeActions';
+import {ChevronDown,EllipsisVertical as IconEllipsisVertical, FileText as IconFileText, Folder as IconFolder, House as IconHouse, Plus as IconPlus} from 'lucide-react';
 import { useState, useEffect, useContext } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -8,7 +9,7 @@ import {
   X, FileUp, Loader2
 } from 'lucide-react';
 import { AuthContext } from '@/context/AuthContext';
-import { resumeAPI, analysisAPI, exportAPI, getApiErrorMessage } from '@/services/api';
+import { resumeAPI, analysisAPI, getApiErrorMessage } from '@/services/api';
 
 
 // Minimal line-level diff for version comparison (LCS on trimmed lines).
@@ -48,7 +49,7 @@ export default function MyResumes() {
   const [drawer, setDrawer] = useState(null); // {resume, versions, loading}
   const [activity, setActivity] = useState([]);
   const [diff, setDiff] = useState(null); // {aLabel,bLabel,removed,added,loading}
-  const [exportMsg, setExportMsg] = useState('');
+  const [actions,setActions]=useState(null);
 
   useEffect(() => {
     if (isMounted && !authLoading && !user) router.push('/auth');
@@ -62,7 +63,7 @@ export default function MyResumes() {
         for (const row of data) {
           const key = row.versionGroupId || row.id;
           const previous = groups.get(key);
-          const latest = previous && previous.version >= row.version ? previous : row;
+          const latest = previous && (previous.isDefault || (!row.isDefault && previous.version >= row.version)) ? previous : row;
           groups.set(key, {...latest, versionCount:(previous?.versionCount || 0)+1});
         }
         setResumes([...groups.values()]);
@@ -107,28 +108,16 @@ export default function MyResumes() {
     }
   }
 
-  async function doExport(resumeId, fmt) {
-    try {
-      const { data } = await exportAPI.resumeFile(resumeId, fmt);
-      const a = document.createElement('a');
-      const url = URL.createObjectURL(data);
-      a.href = url;
-      a.download = `resume-${fmt}.${fmt}`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (err) {
-      alert(getApiErrorMessage(err, 'Export failed.'));
-    }
-  }
-
   const filtered = resumes.filter(r =>
     (r.fileName || r.label || 'Untitled Resume').toLowerCase().includes(searchQuery.toLowerCase())
   ).sort((a, b) => {
+    if(!!a.isDefault!==!!b.isDefault) return a.isDefault?-1:1;
     if (sortBy === 'name') return (a.fileName || '').localeCompare(b.fileName || '');
     if (sortBy === 'version') return b.versionCount - a.versionCount;
     return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
   });
 
+  if(authLoading||!user) return <main className="p-8" role="status">Loading workspace…</main>;
   const initials = (user?.email || '?').slice(0, 2).toUpperCase();
 
   return (
@@ -169,12 +158,12 @@ export default function MyResumes() {
           </div>
           <div className="flex items-center gap-gutter-sm">
             <label htmlFor="sort-resumes" className="font-label text-label-sm text-secondary-text">Sort:</label>
-            <select id="sort-resumes" value={sortBy} onChange={e=>setSortBy(e.target.value)}
-              className="appearance-none rounded-sm border-2 border-border-ink bg-white-panel px-gutter-sm py-2 font-label text-label-sm text-ink-primary focus:ring-0">
+            <div className="relative"><select id="sort-resumes" value={sortBy} onChange={e=>setSortBy(e.target.value)}
+              className="appearance-none rounded-sm border-2 border-border-ink bg-white-panel pl-2 pr-9 py-2 font-label text-label-sm text-ink-primary focus:ring-0">
               <option value="updated">Last updated</option>
               <option value="name">Filename (A–Z)</option>
               <option value="version">Version count</option>
-            </select>
+            </select><ChevronDown aria-hidden="true" size={16} className="absolute right-2 top-3 pointer-events-none"/></div>
           </div>
         </section>
 
@@ -242,10 +231,10 @@ export default function MyResumes() {
                       </span>
                       <div className="min-w-0">
                         <h2 className="font-headline text-title-md text-ink-primary truncate">{r.fileName||r.label||'Untitled Resume'}</h2>
-                        <p className="font-label text-label-sm text-secondary-text">Updated {fmtDate(r.createdAt)}</p>
+                        <p className="font-label text-label-sm text-secondary-text">{r.isDefault?'★ Default · ':''}Updated {fmtDate(r.createdAt)}</p>
                       </div>
                     </div>
-                    <button type="button" aria-label="Open options and version history" onClick={()=>openVersions(r)} className="w-8 h-8 rounded-sm border border-border-ink bg-light-grey flex items-center justify-center hover:bg-yellow-container"><IconEllipsisVertical size={18} aria-hidden="true" /></button>
+                    <button type="button" aria-label={"Options for "+r.fileName} onClick={()=>setActions({resume:r})} className="w-8 h-8 rounded-sm border border-border-ink bg-light-grey flex items-center justify-center hover:bg-yellow-container"><IconEllipsisVertical size={18} aria-hidden="true" /></button>
                   </div>
                   <div className="border-t border-b border-light-outline-variant py-gutter-sm flex flex-col gap-1">
                     <div className="flex justify-between font-label text-label-sm">
@@ -261,7 +250,7 @@ export default function MyResumes() {
                     <button type="button" onClick={()=>router.push(`/?resume=${r.id}`)} className="px-gutter-md py-1.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm hover:opacity-90">Open</button>
                     <div className="flex items-center gap-gutter-xs">
                       <button type="button" onClick={()=>openVersions(r)} className="px-2.5 py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm hover:bg-light-grey">Versions</button>
-                      <button type="button" onClick={()=>doExport(r.id,'pdf')} className="px-2.5 py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm hover:bg-light-grey">Export</button>
+                      <button type="button" onClick={()=>setActions({resume:r,initial:'Export'})} className="px-2.5 py-1.5 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm hover:bg-light-grey">Export</button>
                     </div>
                   </div>
                 </article>
@@ -271,6 +260,9 @@ export default function MyResumes() {
         )}
       </main>
 
+      {actions&&<ResumeActions {...actions} close={()=>setActions(null)} refresh={()=>{
+        setDrawer(null);fetchResumes();analysisAPI.list().then(({data})=>setActivity(data.slice(0,4))).catch(()=>setActivity([]));
+      }}/>}
       {/* Version history drawer */}
       {drawer && (
         <div className="fixed inset-0 z-40 bg-ink-primary/40 flex justify-end" onClick={()=>setDrawer(null)}>
@@ -334,13 +326,15 @@ export default function MyResumes() {
                         {v.latestScore!=null ? `Analysis score ${Math.round(v.latestScore)}%` : `Saved ${fmtDate(v.createdAt)}`}
                       </p>
                       <div className="flex flex-wrap gap-gutter-sm pt-1">
+                        <button className="desk-action" onClick={()=>setActions({resume:v})}>Options · v{v.version}</button>
+                        <span className="break-all text-body-sm">{v.fileName}</span>
                         {hasPrev && (
                           <button type="button" onClick={()=>{const p=drawer.versions.find(p=>+p.version===+v.version-1);compareVersions(p,v);}} aria-expanded={!!diff} className="px-2.5 py-1 rounded-sm bg-white-panel border border-border-ink font-label text-label-sm hover:bg-yellow-container">
                             {isCurrent ? `Compare with v${+v.version-1}` : 'Compare'}
                           </button>
                         )}
                         {isCurrent ? (
-                          <button type="button" onClick={()=>document.getElementById('export-format-panel')?.scrollIntoView({block:'nearest'})} className="px-2.5 py-1 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm">Export</button>
+                          <button type="button" onClick={()=>setActions({resume:v,initial:'Export'})} className="px-2.5 py-1 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm">Export</button>
                         ) : (
                           <button type="button" onClick={()=>router.push(`/?resume=${v.id}`)} className="px-2.5 py-1 rounded-sm bg-ink-primary text-white-panel border border-border-ink font-label text-label-sm">Reopen</button>
                         )}
@@ -377,17 +371,6 @@ export default function MyResumes() {
                   )}
                 </section>
               )}
-              {/* Export format picker */}
-              <section id="export-format-panel" className="border-2 border-border-ink rounded-md p-gutter-md bg-white-panel flex flex-col gap-gutter-sm">
-                <div className="flex items-center justify-between">
-                  <span className="font-label text-label-sm uppercase text-ink-primary">Export Format</span>
-                  <span className="font-label text-label-sm text-on-success-container">{exportMsg}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-gutter-sm">
-                  <button type="button" onClick={()=>{setExportMsg('');doExport(drawer.resume.id,'pdf').then(()=>setExportMsg('PDF ready'));}} className="px-gutter-md py-2 rounded-sm bg-yellow-container border border-border-ink font-label text-label-sm text-on-yellow-container hover:bg-yellow-accent">Download PDF</button>
-                  <button type="button" onClick={()=>{setExportMsg('');doExport(drawer.resume.id,'docx').then(()=>setExportMsg('DOCX ready'));}} className="px-gutter-md py-2 rounded-sm bg-light-grey border border-border-ink font-label text-label-sm text-ink-primary hover:bg-yellow-container">Download DOCX</button>
-                </div>
-              </section>
               </>
             )}
           </div>

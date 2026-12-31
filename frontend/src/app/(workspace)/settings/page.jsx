@@ -1,6 +1,6 @@
 'use client';
 
-import {Folder as IconFolder, House as IconHouse} from 'lucide-react';
+import {Eye,EyeOff,Folder as IconFolder, House as IconHouse} from 'lucide-react';
 import { useState, useContext, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -12,6 +12,8 @@ export default function SettingsPage() {
   const { user, login, logout, authLoading } = useContext(AuthContext);
   const [name, setName] = useState(null);
   const [current, setCurrent] = useState('');
+  const [visible,setVisible]=useState(false);
+  const [confirmation,setConfirmation]=useState('');
   const [password, setPassword] = useState('');
   useEffect(()=>{
     if (!authLoading && !user) router.replace('/auth');
@@ -23,7 +25,7 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(false);
 
   async function handleSaveProfile() {
-    const fullName = (name ?? user?.privacySettings?.fullName ?? '').trim();
+    const fullName = (name ?? user?.privacySettings?.fullName ?? user?.email?.split('@')[0] ?? '').trim();
     setProfileNotice('');
     try {
       await api.patch('/auth/privacy', {settings:{fullName}});
@@ -34,11 +36,12 @@ export default function SettingsPage() {
   }
 
   async function handleUpdatePassword() {
+    if(!password||password!==confirmation){setPwNotice('Enter matching new passwords.');return}
     setPwNotice('');
     try {
       const {data} = await api.post('/auth/password',{current,password});
       setCurrent('');
-      setPassword('');
+      setPassword('');setConfirmation('');setVisible(false);
       setPwNotice(data.message);
     } catch (err) { setPwNotice(getApiErrorMessage(err)); }
   }
@@ -61,6 +64,7 @@ export default function SettingsPage() {
     router.push('/auth');
   }
 
+  if(authLoading||!user) return <main className="p-8" role="status">Loading account…</main>;
   const initials = (user?.email || '?').slice(0, 2).toUpperCase();
   const displayName = name || user?.privacySettings?.fullName || user?.email?.split('@')[0] || 'You';
 
@@ -99,11 +103,11 @@ export default function SettingsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
             <div className="flex flex-col gap-1">
               <label htmlFor="profile-name" className="font-label text-label-sm text-secondary-text">Full name</label>
-              <input id="profile-name" type="text" value={name ?? user?.privacySettings?.fullName ?? ''} maxLength={100} onChange={(e) => setName(e.target.value)} placeholder={user?.email?.split('@')[0]} className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:ring-0" />
+              <input id="profile-name" type="text" value={name ?? user?.privacySettings?.fullName ?? user?.email?.split('@')[0] ?? ''} maxLength={100} onChange={(e) => setName(e.target.value)} placeholder="Full name" className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:ring-0" />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="profile-email" className="font-label text-label-sm text-secondary-text">Email address</label>
-              <input id="profile-email" type="email" value={user?.email ?? ''} readOnly className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:ring-0" />
+              <input id="profile-email" type="email" value={user?.email ?? ''} readOnly className="rounded-sm border border-light-outline-variant bg-light-grey px-gutter-sm py-2 font-body text-body-md text-secondary-text focus:ring-0" />
             </div>
           </div>
           <div className="flex justify-end">
@@ -117,20 +121,25 @@ export default function SettingsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
             <div className="flex flex-col gap-1">
               <label htmlFor="current-pw" className="font-label text-label-sm text-secondary-text">Current password</label>
-              <input id="current-pw" value={current} onChange={e=>setCurrent(e.target.value)} type="password" autoComplete="current-password" className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:ring-0" />
+              <input id="current-pw" value={current} onChange={e=>setCurrent(e.target.value)} type={visible?'text':'password'} autoComplete="current-password" className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:ring-0" />
             </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="new-pw" className="font-label text-label-sm text-secondary-text">New password</label>
-              <input id="new-pw" value={password} onChange={e=>setPassword(e.target.value)} type="password" autoComplete="new-password" placeholder="At least 8 characters" className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:ring-0" />
+              <input id="new-pw" value={password} onChange={e=>setPassword(e.target.value)} type={visible?'text':'password'} autoComplete="new-password" placeholder="At least 8 characters" className="rounded-sm border-2 border-border-ink bg-warm-bg px-gutter-sm py-2 font-body text-body-md text-ink-primary focus:ring-0" />
             </div>
           </div>
-          <div className="flex justify-end">
+          <label className="grid gap-1 text-body-sm">Confirm new password
+            <input type={visible?'text':'password'} autoComplete="new-password" value={confirmation} onChange={e=>setConfirmation(e.target.value)} className="rounded-sm border-2 bg-warm-bg p-2"/>
+          </label>
+          <div className="flex flex-wrap justify-between gap-2">
+            <button type="button" className="desk-action inline-flex gap-2 items-center" onClick={()=>setVisible(!visible)}>{visible?<EyeOff size={16}/>:<Eye size={16}/>}{visible?'Hide passwords':'Show passwords'}</button>
             <button type="button" onClick={handleUpdatePassword} className="px-gutter-md py-2 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-light-grey">Update password</button>
           </div>
         </section>
 
         <Link href="/privacy" className="underline font-label text-label-sm">How ResumeIQ stores and shares your data</Link>
 
+        <a href="/api/v1/auth/export" download="resumeiq-data.json" className="desk-action w-fit">Export account data</a>
         {/* Sign Out & Account Deletion */}
         <section className="bg-white-panel border-2 border-border-ink rounded-md p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
           <button type="button" onClick={handleLogout} className="px-gutter-md py-2 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-light-grey">Sign out</button>

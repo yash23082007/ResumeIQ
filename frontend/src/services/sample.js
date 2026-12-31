@@ -45,11 +45,22 @@ export function sampleResult(mode, persona) {
 }
 
 export function sampleFeedback(answer) {
-  const personal = /\bI\b/i.test(answer);
-  const metric = /\d/.test(answer);
+  const checks=[
+    [/\b(in \d{4}|at |when|while|during)/i,'You set the scene.','Start with the team or situation.'],
+    [/\bI\s+\w+/i,'You describe your own role.','Name one action you personally took.'],
+    [/\d+\s?(%|ms|users|hours)/i,'You include a measurable result.','Add a verified result or describe the change.'],
+    [/\b(because|chose|instead|trade-?off)\b/i,'You address a decision.','Explain why you chose this approach.'],
+  ];
+  const strengths=[],gaps=[];
+  for(const [test,yes,no] of checks) {
+    if(test.test(answer)) strengths.push(yes);
+    else gaps.push(no);
+  }
   return {
-    strengths: [personal ? 'You spoke in the first person.' : 'You have a starting point to refine.'],
-    gaps: [!personal ? 'Describe one action you took yourself.' : !metric ? 'Include a measured result if you have one.' : 'Explain how you verified the result.'],
-    follow_up_question: 'What would you do differently next time?',
+    strengths:strengths.length?strengths:['No clear evidence yet. Try a concrete example.'],
+    gaps:gaps.length?gaps:['Explain how you checked that the result lasted.'],
+    grounded_evidence:[answer.trim().slice(0,160)],
+    stronger_answer:'When [situation], I needed to [goal]. I [specific action] because [reason]. We verified [result] by [method].',
+    follow_up_question:strengths.length>2?'How did you verify the outcome?':'What was the first step you took?',
   };
 }

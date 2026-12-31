@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { AuthContext } from '@/context/AuthContext';
 import { ThemeContext } from '@/context/ThemeContext';
+import {clearWorkspace} from '@/services/session';
 import { authAPI } from '@/services/api';
 
 export default function Providers({ children }) {
@@ -31,11 +32,13 @@ export default function Providers({ children }) {
   }, []);
 
   const login = (userData) => {
+    if(!userData) clearWorkspace();
     setUser(userData);
   };
 
   const logout = async () => {
     await authAPI.logout();
+    clearWorkspace();
     setUser(null);
   };
 

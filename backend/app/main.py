@@ -5,8 +5,8 @@ Zero machine learning: every intelligent feature calls an EXTERNAL OpenAI-
 compatible Chat Completions API (Groq free tier primary, OpenRouter :free
 fallback, optional BYOK). Deterministic code handles parsing, scoring
 heuristics, readability, ATS heuristics, and proof-of-work HTTP checks only.
-If every provider fails, routes return HTTP 503 — there is no local or
-hardcoded response fallback.
+If every provider fails, AI requests return HTTP 503 unless Improve can
+offer verified phrase-level wording edits.
 """
 
 from contextlib import asynccontextmanager

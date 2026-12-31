@@ -1,9 +1,12 @@
 'use client';
 
-import {ArrowRight as IconArrowRight, CircleCheck as IconCircleCheck, Eye as IconEye, FileText as IconFileText, Terminal as IconTerminal, Timer as IconTimer} from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
-import { Check, X, Download } from 'lucide-react';
-import { exportAPI, analysisAPI, getApiErrorMessage } from '@/services/api';
+import {ArrowRight as IconArrowRight, Eye as IconEye, FileText as IconFileText, Terminal as IconTerminal, Timer as IconTimer} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, X } from 'lucide-react';
+import {diagnostics,layoutIssues} from '@/services/review.mjs';
+import {exportScores} from '@/services/downloads';
+import DraftExport from './DraftExport';
+import {getApiErrorMessage} from '@/services/api';
 
 const SEV = {
   critical: {chip:'bg-error-container text-on-error-container border-error', bar:'bg-error', quote:'border-error', count:'bg-error-container text-on-error-container'},
@@ -25,11 +28,11 @@ function atsBlocks(source){
   const lines = source.split('\n');
   const blocks = [];
   let cur = {label:'Contact', lines:[]};
-  const push = ()=>{ if(cur.lines.join('').trim()) blocks.push(cur); };
+  const push = ()=>{ if(cur.heading||cur.lines.join('').trim()) blocks.push(cur); };
   for(const raw of lines){
     const line = raw.trim();
     const isHead = line.length>2 && line.length<48 && /^[A-Z][A-Z0-9 &/·—–\-]+$/.test(line) && /[A-Z]{3}/.test(line);
-    if(isHead){
+    if(isHead&&/SUMMARY|PROFILE|OBJECTIVE|EXPERIENCE|EMPLOYMENT|WORK HISTORY|POSITIONS|EDUCATION|ACADEMIC|SKILLS|TOOLS|TECHNOLOGIES|PROJECT|CERTIF|AWARD|HONOR|PUBLICATION|LANGUAGES|INTERESTS/.test(line)){
       push();
       const up = line.toUpperCase();
       const label = /SUMM|PROFILE|OBJECTIVE/.test(up) ? 'Summary'
@@ -39,13 +42,13 @@ function atsBlocks(source){
         : /PROJECT/.test(up) ? 'Projects'
         : /CERTIF|AWARD|HONOR|PUBLICATION/.test(up) ? 'Credentials'
         : line;
-      cur = {label, lines:[]};
+      cur = {label, heading:raw, lines:[]};
     } else {
-      cur.lines.push(line);
+      cur.lines.push(raw);
     }
   }
   push();
-  return blocks.filter(b=>b.lines.some(l=>l));
+  return blocks;
 }
 
 // Ordered evidence spans for scan mode: every verbatim quote flagged once,
@@ -71,7 +74,6 @@ function evidenceSpans(source, items){
 // Renders resume text as the mockup's structured document: contact header,
 // then labelled sections with sub-heading lines and bullet items. `mark`
 // optionally highlights matching lines (verbatim evidence / accepted edits).
-const RESUME_SECTIONS = new Set(['Summary','Experience','Education','Skills','Projects','Credentials']);
 function ResumeDoc({text, mark}){
   const blocks = atsBlocks(text);
   if(!blocks.length) return <pre className="whitespace-pre-wrap font-body text-body-sm leading-relaxed m-0">{text}</pre>;
@@ -92,8 +94,8 @@ function ResumeDoc({text, mark}){
           </div>
         </div>
       )}
-      {rest.map(b=>(
-        <div key={b.label}>
+      {rest.map((b,i)=>(
+        <div key={i}>
           <p className="font-label text-label-sm uppercase text-secondary-text mb-1">{b.label}</p>
           <div className="flex flex-col gap-1">
             {b.lines.filter(l=>l).map((l,i)=>{
@@ -112,22 +114,21 @@ function ResumeDoc({text, mark}){
 }
 
 function byCategory(items){
-  const cats = {};
+  const cats = Object.create(null);
   for(const x of items){
     const name = (x.category||'General').trim() || 'General';
     (cats[name] ||= {name, counts:{critical:0,high:0,medium:0,low:0}}).counts[x.severity] = (cats[name].counts[x.severity]||0)+1;
   }
-  return Object.values(cats).sort((a,b)=>ORDER.reduce((n,s)=>n+b.counts[s],0)-ORDER.reduce((n,s)=>n+a.counts[s],0)).slice(0,4);
+  return Object.values(cats).sort((a,b)=>ORDER.reduce((n,s)=>n+b.counts[s],0)-ORDER.reduce((n,s)=>n+a.counts[s],0));
 }
 
-// Radar axes backed by real analysis subScores (null = not measured, e.g. no JD).
-// Labels/order match the mockup pentagon: SCALE, ATS, CLARITY, IMPACT, OWN.
+// Both workflows use the same text-based diagnostics.
 const AXES = [
-  {key:'keywords', label:'SCALE',  match:/keyword|relevance|role|jd|domain|missing skill|target|scale|scope/i},
+  {key:'metrics', label:'METRICS',  match:/keyword|relevance|role|jd|domain|missing skill|target|scale|scope/i},
   {key:'ats',      label:'ATS',     match:/ats|pars|applicant|layout|section order|header|contact info|machine/i},
   {key:'clarity',  label:'CLARITY', match:/clarity|readab|generic|wordy|style|grammar|clich|jargon|passion|summary/i},
   {key:'impact',   label:'IMPACT',  match:/impact|quantif|metric|bullet|verb|achievement|result|claim|passive|ownership|unsubstantiated|responsibilit/i},
-  {key:'format',   label:'OWN',     match:/format|consisten|length|verbose|verbosity|detail|structure|education|skill|redundan|section|owner/i},
+  {key:'ownership', label:'OWN',     match:/format|consisten|length|verbose|verbosity|detail|structure|education|skill|redundan|section|owner/i},
 ];
 
 // Mockup pentagon geometry (viewBox 160×140, center 80,70) — fixed points,
@@ -138,19 +139,35 @@ const INNER = [[80,41],[111,63],[99,97],[61,97],[49,63]];
 const SPokes = OUTER.map(([x,y])=><line key={x+'-'+y} x1={CX} y1={CY} x2={x} y2={y} stroke="#D4D4D0" strokeWidth="1"/>);
 const OUTER_PTS = OUTER.map(p=>p.join(',')).join(' ');
 const INNER_PTS = INNER.map(p=>p.join(',')).join(' ');
-const LABEL_POS = [[80,9,'middle'],[147,57,'start'],[122,137,'middle'],[38,137,'middle'],[13,57,'end']];
+const LABEL_POS = [[80,5,'middle'],[151,59,'start'],[122,143,'middle'],[38,143,'middle'],[9,59,'end']];
 const lerp = (o,v)=>[CX+(o[0]-CX)*v/100, CY+(o[1]-CY)*v/100];
 
-function AxisRadar({axes, items, active, onSelect}){
-  const vals = AXES.map(a=>axes?.[a.key]);
+function AxisRadar({axes, items=[], active, onSelect, compact=false}){
+  const [display,setDisplay]=useState(axes);
+  const current=useRef(axes);
+  useEffect(()=>{
+    const from=current.current;
+    if(Object.keys(axes).every(k=>from[k]===axes[k])) return;
+    const start=performance.now();
+    let frame;
+    function draw(now){
+      const t=window.matchMedia('(prefers-reduced-motion: reduce)').matches?1:Math.min(1,(now-start)/450);
+      current.current=t===1?axes:Object.fromEntries(Object.entries(axes).map(([k,v])=>[k,from[k]+(v-from[k])*t]));
+      setDisplay(current.current);
+      if(t<1) frame=requestAnimationFrame(draw);
+    }
+    frame=requestAnimationFrame(draw);
+    return ()=>cancelAnimationFrame(frame);
+  },[axes]);
+  const vals = AXES.map(a=>display[a.key]);
   const scored = vals.filter(v=>typeof v==='number');
   const mean = scored.length ? Math.round(scored.reduce((a,b)=>a+b,0)/scored.length) : null;
   // Unmeasured axes plot at the mean so the pentagon keeps its shape.
   const plotVal = i => typeof vals[i]==='number' ? Math.max(0,Math.min(100,vals[i])) : (mean ?? 0);
   const dataPts = OUTER.map((o,i)=>lerp(o,plotVal(i)).map(n=>n.toFixed(1)).join(',')).join(' ');
   return (
-    <div className="bg-warm-bg border border-border-ink rounded-sm p-gutter-sm flex flex-col items-center gap-1 w-full max-w-[220px]">
-      <svg viewBox="0 0 160 140" className="w-36 h-32" role="img"
+    <div className={compact?'w-20 md:w-32 shrink-0':'bg-warm-bg border border-border-ink rounded-sm p-gutter-sm flex flex-col items-center gap-1 w-full max-w-[220px]'}>
+      <svg viewBox="-30 -16 220 175" className="w-full" role="img"
         aria-label={'Five-axis diagnostic'+(mean!=null?' — composite '+mean:'')}>
         <polygon points={OUTER_PTS} fill="#FFFFFF" stroke="#181818" strokeWidth="1.5"/>
         <polygon points={INNER_PTS} fill="none" stroke="#D4D4D0" strokeWidth="1"/>
@@ -161,19 +178,19 @@ function AxisRadar({axes, items, active, onSelect}){
           const na = typeof vals[i] !== 'number';
           const isActive = active===a.key;
           return (
-            <g key={a.key} role="button" tabIndex={0} aria-label={'Filter findings by '+a.label+(na?' (not measured)':' '+Math.round(vals[i]))}
-              aria-pressed={isActive} className="cursor-pointer"
-              onClick={()=>!na && onSelect(isActive?'all':a.key)}
-              onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')){e.preventDefault();!na&&onSelect(isActive?'all':a.key)}}}>
+            <g key={a.key} role={onSelect?"button":undefined} tabIndex={onSelect?0:undefined} aria-label={(onSelect?"Filter findings by ":"")+a.label+(na?' (not measured)':' '+Math.round(vals[i]))}
+              aria-pressed={isActive} className={onSelect?"cursor-pointer":""}
+              onClick={()=>!na && onSelect?.(isActive?'all':a.key)}
+              onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')){e.preventDefault();!na&&onSelect?.(isActive?'all':a.key)}}}>
               <circle cx={x} cy={y} r={isActive?5:3} fill={na?'#D4D4D0':plotVal(i)>=70?'#181818':'#F15A38'} stroke={isActive?'#F15A38':'none'} strokeWidth="2"/>
-              <text x={LABEL_POS[i][0]} y={LABEL_POS[i][1]} textAnchor={LABEL_POS[i][2]}
-                fontFamily="IBM Plex Mono, monospace" fontSize="8" fontWeight="700"
+              <text className={compact?"hidden md:block":""} x={LABEL_POS[i][0]} y={LABEL_POS[i][1]} textAnchor={LABEL_POS[i][2]}
+                fontFamily="IBM Plex Mono, monospace" fontSize="11" fontWeight="700"
                 fill={na?'#A3A3A0':(isActive||plotVal(i)<70)?'#8E251A':'#111111'}>{a.label}</text>
             </g>
           );
         })}
       </svg>
-      <div className="flex flex-wrap items-center justify-center gap-1 pt-1" role="group" aria-label="Filter findings by radar axis">
+      {!!items.length&&<div className="flex flex-wrap items-center justify-center gap-1 pt-1" role="group" aria-label="Filter findings by radar axis">
         {AXES.map((a,i)=>{
           const v = vals[i];
           const list = a.match ? items.filter(x=>a.match.test(x.category||'')) : [];
@@ -194,12 +211,16 @@ function AxisRadar({axes, items, active, onSelect}){
             </button>
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }
 
-export function Review({items, source, onFixImprove, axes}) {
+export function Review({items:rawItems, source, onFixImprove}) {
+  const items=[...rawItems].sort((a,b)=>ORDER.indexOf(a.severity)-ORDER.indexOf(b.severity));
+  const axes=useMemo(()=>diagnostics(source),[source]);
+  const issues=layoutIssues(source);
+  const [category,setCategory]=useState('');
   const [filter, setFilter] = useState('all');
   const [axis, setAxis] = useState('all');
   const [selected, setSelected] = useState(0);
@@ -208,10 +229,10 @@ export function Review({items, source, onFixImprove, axes}) {
   const counts = sevCounts(items);
   const axisRe = axis==='all' ? null : AXES.find(a=>a.key===axis)?.match;
   const axisItems = axisRe ? items.filter(x=>axisRe.test(x.category||'')) : items;
-  const shown = axisItems.map((x,i)=>({x,i:items.indexOf(x)})).filter(({x})=>filter==='all'||x.severity===filter);
-  const sevTotal = ORDER.reduce((n,s)=>n+counts[s],0) || 1;
+  const shown = axisItems.map((x,i)=>({x,i:items.indexOf(x)})).filter(({x})=>(!category||(x.category||'General').trim()===category)&&(filter==='all'||x.severity===filter));
+  const sevTotal = ORDER.reduce((n,s)=>n+counts[s],0);
   const urgent = counts.critical+counts.high;
-  const urgentPct = Math.round(urgent/sevTotal*100);
+  const urgentPct = Math.round(urgent/(sevTotal||1)*100);
   const cats = byCategory(items);
   const evidence = items[selected]?.resume_quote;
   const spans = evidenceSpans(source, items);
@@ -266,7 +287,7 @@ export function Review({items, source, onFixImprove, axes}) {
           </p>
         </div>
         <div className="lg:col-span-3 flex items-center justify-center">
-          <AxisRadar axes={axes} items={items} active={axis} onSelect={setAxis}/>
+          <AxisRadar axes={axes} items={items} active={axis} onSelect={next=>{setCategory('');setAxis(next);setFilter('all')}}/>
         </div>
         <div className="lg:col-span-4 grid grid-cols-2 gap-gutter-sm">
           {ORDER.map(s=>(
@@ -297,9 +318,9 @@ export function Review({items, source, onFixImprove, axes}) {
               const top = ORDER.find(s=>c.counts[s]>0);
               const parts = ORDER.filter(s=>c.counts[s]>0).map(s=>c.counts[s]+' '+s[0].toUpperCase()+s.slice(1));
               return (
-                <button key={c.name} type="button" onClick={()=>setFilter(top)}
+                <button key={c.name} type="button" aria-pressed={category===c.name} onClick={()=>{setCategory(category===c.name?'':c.name);setFilter('all');setAxis('all')}}
                   className="flex items-center justify-between px-gutter-sm py-1.5 rounded-sm bg-warm-bg border border-border-ink text-left">
-                  <span className="font-label text-label-sm text-ink-primary truncate">{c.name}</span>
+                  <span className="font-label text-label-sm text-ink-primary text-left">{category===c.name?'✓ ':''}{c.name}</span>
                   <span className={'font-mono text-label-sm tabular-nums '+(SEV[top]?.count||'')}>{parts.join(' · ')}</span>
                 </button>
               );
@@ -315,7 +336,7 @@ export function Review({items, source, onFixImprove, axes}) {
         const n = level==='all'?(axis!=='all'?axisItems.length:items.length):counts[level];
         const active = filter===level;
         return (
-          <button key={level} type="button" role="tab" aria-selected={active} onClick={()=>setFilter(level)}
+          <button key={level} type="button" role="tab" aria-selected={active} onClick={()=>{setCategory('');setFilter(level)}}
             className={'px-gutter-md py-2 rounded-sm border border-border-ink font-label text-label-sm transition-colors ' + (active?'bg-ink-primary text-white-panel':'bg-white-panel text-ink-primary '+(level==='critical'?'hover:bg-error-container':level==='high'?'hover:bg-orange-container':level==='medium'?'hover:bg-yellow-container':'hover:bg-light-grey'))}>
             {level==='all'?'All Findings':level[0].toUpperCase()+level.slice(1)} ({n})
           </button>
@@ -323,8 +344,25 @@ export function Review({items, source, onFixImprove, axes}) {
       })}
     </div>
 
+    <div className="flex flex-wrap gap-2 items-center">
+      <button className="desk-action" aria-pressed={view==='compare'} onClick={()=>setView(view==='compare'?'verbatim':'compare')}>
+        {view==='compare'?'Close comparison':'Human vs. ATS'}
+      </button>
+      <span className="font-label text-label-sm">Heuristic scores based on wording, evidence and structure</span>
+    </div>
+    {view==='compare' && <section className="grid md:grid-cols-2 gap-4">
+      <div className="bg-white-panel p-4 border-2 rounded-md min-w-0">
+        <h2 className="font-headline text-headline-md mb-3">6-Sec Scan · {spans.length} evidence zones</h2>
+        <pre className="font-body text-body-sm">{scanNodes()}</pre>
+      </div>
+      <div className="bg-white-panel p-4 border-2 rounded-md min-w-0">
+        <h2 className="font-headline text-headline-md mb-3">ATS · Extracted text</h2>
+        {issues.map(issue=><p key={issue} className="bg-error-container text-on-error-container p-2 mb-2">{issue}</p>)}
+        <pre className="font-mono text-body-sm">{source}</pre>
+      </div>
+    </section>}
     {/* Findings + resume preview */}
-    <section className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+    <section className={view==='compare'?'hidden':"grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start"}>
       <div className="lg:col-span-7 flex flex-col gap-gutter-md">
         {!shown.length && <p className="bg-warm-bg border border-border-ink rounded-sm p-gutter-md font-body text-body-sm text-secondary-text">No verified critiques for this filter.</p>}
         {shown.map(({x,i},idx)=>{
@@ -346,9 +384,9 @@ export function Review({items, source, onFixImprove, axes}) {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 {onFixImprove
-                  ? <button type="button" onClick={onFixImprove} className="font-label text-label-sm text-ink-primary underline hover:text-on-orange-container">Fix in Improve →</button>
+                  ? <button type="button" onClick={()=>onFixImprove(x.resume_quote,i)} className="font-label text-label-sm text-ink-primary underline hover:text-on-orange-container">Fix in Improve →</button>
                   : <span/>}
-                <button type="button" onClick={()=>{setSelected(i);jump(i);paper.current?.scrollIntoView({block:'nearest'})}} className="font-label text-label-sm text-on-orange-container underline">Highlight passage in resume →</button>
+                <button type="button" onClick={()=>{setView('scan');jump(i);paper.current?.scrollIntoView({block:'nearest'})}} className="font-label text-label-sm text-on-orange-container underline">Highlight passage in resume →</button>
               </div>
             </article>
           );
@@ -358,10 +396,10 @@ export function Review({items, source, onFixImprove, axes}) {
       {/* Resume preview: verbatim / evidence scan / ATS parse order */}
       <aside className="lg:col-span-5 bg-white-panel border-2 border-border-ink rounded-md offset-shadow p-gutter-lg lg:sticky lg:top-6">
         <div className="flex flex-wrap items-center justify-between gap-gutter-xs border-b border-light-outline-variant pb-gutter-sm mb-gutter-md">
-          <span className="font-label text-label-sm uppercase text-secondary-text">Resume Preview · Verbatim</span>
+          <span className="font-label text-label-sm uppercase text-secondary-text">Resume Preview · {view==='verbatim'?'Verbatim':view==='scan'?'Human scan':'ATS'}</span>
           <div className="flex flex-wrap items-center gap-gutter-xs">
             <button type="button" onClick={()=>setView(view==='scan'?'verbatim':'scan')} aria-pressed={view==='scan'}
-              className={'inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border font-mono text-label-sm ' + (view==='scan'?'bg-ink-primary text-white-panel border-border-ink':'bg-yellow-container border-border-ink text-on-yellow-container hover:bg-yellow-accent')}>
+              className={'inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border font-mono text-label-sm ' + (view==='scan'?'bg-ink-primary text-white-panel border-border-ink':'bg-light-grey border-border-ink text-ink-primary hover:bg-yellow-container')}>
               <IconEye size={14} aria-hidden="true" />
               6-Sec Scan
             </button>
@@ -389,7 +427,7 @@ export function Review({items, source, onFixImprove, axes}) {
             {blocks.map((b,bi)=>{
               const tagCls = ['text-on-lavender-container','text-on-orange-container','text-on-success-container'][bi%3];
               return (
-                <p key={bi}><span className={tagCls+' font-bold'}>[{String(bi+1).padStart(2,'0')} {b.label.toUpperCase()}]</span> {b.lines.find(l=>l)||'—'}</p>
+                <p key={bi}><span className={tagCls+' font-bold'}>[{String(bi+1).padStart(2,'0')} {(b.heading||b.label.toUpperCase())}]</span> <span className="block whitespace-pre-wrap">{b.lines.join('\n')}</span></p>
               );
             })}
           </div>
@@ -454,43 +492,37 @@ function starState(edit, metrics){
   return {metricCount, filled, substance, rDone};
 }
 
-export function Improve({suggestions, resume, text, apply}) {
-  const [choices,set] = useState({});
-  const [metrics,setMetrics] = useState({});
+export function Improve({suggestions, resume, text, apply, regenerate, focus, busy, savedWork, onWork}) {
+  const [work,setWork]=useState(savedWork||{choices:{},metrics:{}});
+  const {choices,metrics}=work;
+  const [history,setHistory]=useState([]);
+  function update(next){
+    setHistory(h=>[...h.slice(-49),work]);
+    setWork(next);
+    onWork(next);
+  }
+  function set(next){
+    update({...work,choices:next});
+  }
   const [previewOn,setPreviewOn] = useState(false);
   const [saving,setSaving] = useState(false);
   const [err,setErr] = useState('');
-  const [focusIdx,setFocusIdx] = useState(0);
-  const [signals,setSignals] = useState(null); // {overall, ownership, metrics, clarity}
-  const [saved,setSaved] = useState(false);
+  const match=focus?suggestions.findIndex(s=>s.original_text.includes(focus)||focus.includes(s.original_text)):-1;
+  const [focusIdx,setFocusIdx] = useState(Math.max(0,match));
+  useEffect(()=>{
+    if(match<0) return;
+    const frame=requestAnimationFrame(()=>cardRefs.current[match]?.scrollIntoView({block:'center'}));
+    return ()=>cancelAnimationFrame(frame);
+  },[match]);
+
   const cardRefs = useRef([]);
   const acceptedIdx = suggestions.map((_,i)=>i).filter(i=>choices[i]==='Accept');
   const reviewed = Object.values(choices).filter(Boolean).length;
   const accCount = acceptedIdx.length, rejCount = reviewed-accCount;
 
-  // Load the latest completed analysis once for real axis signals.
-  useEffect(()=>{
-    let active = true;
-    if(!resume.id) return;
-    analysisAPI.list().then(async ({data})=>{
-      const mine = (data||[]).filter(a=>a.resumeId===resume.id && a.status==='completed')
-        .sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt))[0];
-      if(!mine) return;
-      const {data:detail} = await analysisAPI.get(mine.id);
-      if(!active || !detail) return;
-      const subs = detail.subScores||{};
-      const bullets = detail.findings?.impact?.bullets||[];
-      const quantified = bullets.filter(b=>b.quantified).length;
-      const strong = bullets.filter(b=>b.verbTier && b.verbTier!=='weak').length;
-      setSignals({
-        overall: detail.overallScore!=null?Math.round(detail.overallScore):null,
-        ownership: bullets.length?Math.round(strong/bullets.length*100):null,
-        metrics: bullets.length?Math.round(quantified/bullets.length*100):null,
-        clarity: subs.readability!=null?Math.round(subs.readability):null,
-      });
-    }).catch(()=>{});
-    return ()=>{active=false};
-  },[resume.id]);
+  const draft=String(previewText());
+  const baseline=useMemo(()=>diagnostics(text),[text]);
+  const signals=useMemo(()=>diagnostics(draft),[draft]);
 
   // Keyboard review: J/K step between cards, A accept, R reject.
   useEffect(()=>{
@@ -498,7 +530,7 @@ export function Improve({suggestions, resume, text, apply}) {
       if(e.metaKey||e.ctrlKey||e.altKey) return;
       const t = e.target;
       if(t && (t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT'||t.isContentEditable)) return;
-      if(!suggestions.length) return;
+      if(!suggestions.length||document.querySelector('dialog[open]')) return;
       const k = e.key.toLowerCase();
       if(k==='j'||k==='k'){
         e.preventDefault();
@@ -509,15 +541,17 @@ export function Improve({suggestions, resume, text, apply}) {
         });
       } else if(k==='a'||k==='r'){
         e.preventDefault();
-        set(s=>({...s,[focusIdx]: k==='a'?'Accept':'Reject'}));
+        set({...choices,[focusIdx]: k==='a'?'Accept':'Reject'});
       }
     }
     window.addEventListener('keydown',onKey);
     return ()=>window.removeEventListener('keydown',onKey);
-  },[suggestions.length,focusIdx]);
+  });
 
   function setMetric(i,mi,v){
-    setMetrics(m=>({...m,[i]:[...(m[i]||[]).slice(0,mi),v,...(m[i]||[]).slice(mi+1)]}));
+    const values=[...cardMetrics(i)];
+    values[mi]=v;
+    update({...work,metrics:{...metrics,[i]:values}});
   }
   function cardMetrics(i){ return metrics[i]||[]; }
 
@@ -547,52 +581,46 @@ export function Improve({suggestions, resume, text, apply}) {
   async function saveVersion(){
     if(!acceptedIdx.length||saving) return;
     setSaving(true); setErr('');
-    try{ await apply(buildPayload()); setSaved(true); setTimeout(()=>setSaved(false),4000); }
+    try{ await apply(buildPayload()); }
     catch(e){ setErr(getApiErrorMessage(e)); }
     finally{ setSaving(false); }
   }
 
-  async function doExport(fmt){
-    setErr('');
-    try{
-      const {data}=await exportAPI.resumeFile(resume.id,fmt);
-      const a=document.createElement('a');
-      const url=URL.createObjectURL(data);
-      a.href=url;
-      a.download='resume-v'+resume.version+'.'+fmt;
-      a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
-    }catch(e){ setErr(getApiErrorMessage(e)); }
-  }
-
   return <div className="flex flex-col gap-gutter-lg">
+    {focus&&match<0&&<p className="bg-yellow-container p-3 border rounded-sm">No verified edit matches this passage. Review it manually on the desk. “{focus}”</p>}
     {/* Toolbar */}
-    <section className="bg-white-panel border-2 border-border-ink rounded-md offset-shadow-sm p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+    <section id="review-toolbar" className="bg-white-panel border-2 border-border-ink rounded-md offset-shadow-sm p-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
       <div className="flex flex-wrap items-center gap-gutter-sm">
         <button type="button" disabled={!suggestions.length}
-          onClick={()=>{if(window.confirm('Accept all suggestions, including any you rejected?')) set(Object.fromEntries(suggestions.map((_,i)=>[i,'Accept'])));}}
+          onClick={()=>set(Object.fromEntries(suggestions.map((_,i)=>[i,'Accept'])))}
           className="px-gutter-md py-2 rounded-sm bg-success-container text-on-success-container border border-success font-label text-label-sm hover:opacity-90 disabled:opacity-50">Accept all</button>
         <button type="button" disabled={!suggestions.length}
           onClick={()=>set(Object.fromEntries(suggestions.map((_,i)=>[i,'Reject'])))}
           className="px-gutter-md py-2 rounded-sm bg-light-grey text-ink-primary border border-border-ink font-label text-label-sm hover:bg-error-container disabled:opacity-50">Reject all</button>
+        <button className="desk-action" disabled={!history.length} onClick={()=>{
+          const last=history.at(-1);setWork(last);onWork(last);setHistory(history.slice(0,-1));
+        }}>Undo</button>
+        <button className="desk-action" onClick={()=>update({choices:{},metrics:{}})}>Reset</button>
       </div>
       <div className="flex flex-wrap items-center gap-gutter-sm">
         <button type="button" aria-pressed={previewOn} onClick={()=>setPreviewOn(!previewOn)}
           className="inline-flex items-center gap-1 px-gutter-md py-2 rounded-sm bg-lavender-container text-on-lavender-container border border-lavender-accent font-label text-label-sm hover:opacity-90"><IconFileText size={16} aria-hidden="true" />Live Preview</button>
-        {!resume.sample && <><button type="button" disabled={!acceptedIdx.length||saving} onClick={saveVersion}
+        {apply && <button type="button" disabled={!acceptedIdx.length||saving} onClick={saveVersion}
           className="px-gutter-md py-2 rounded-sm bg-ink-primary text-white-panel border border-border-ink offset-shadow-sm font-label text-label-sm hover:opacity-90 disabled:opacity-50">{saving?'Saving…':'Save new version'}</button>
-        <button type="button" onClick={()=>doExport('pdf')}
-          className="px-gutter-md py-2 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-light-grey inline-flex items-center gap-1"><Download size={13}/>Export resume</button></>}
+        }
+        <DraftExport text={draft} version={resume.version} bullets={draft.split('\n').filter(l=>/^\s*[•*-]/.test(l)).join('\n')}/>
+        <button className="desk-action" onClick={()=>exportScores('Resume review',baseline.overall+' → '+signals.overall,AXES.map(a=>[a.label,signals[a.key]]))}>Before &amp; after PNG</button>
       </div>
     </section>
 
     {/* Progress + status + real signal meters */}
     <section className="bg-white-panel border-2 border-border-ink rounded-md offset-shadow-sm p-gutter-md grid grid-cols-1 md:grid-cols-12 gap-gutter-md items-center">
       <div className="md:col-span-5 flex flex-col gap-1.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap gap-2 items-center justify-between">
           <span className="font-label text-label-sm uppercase text-secondary-text">Review Progress</span>
-          <div className="flex items-center gap-gutter-xs">
-            {signals?.overall!=null && <span className="font-mono text-label-sm px-1.5 py-0.5 rounded-sm bg-yellow-container border border-border-ink text-on-yellow-container tabular-nums">Score: {signals.overall}{acceptedIdx.length?` → +${acceptedIdx.length} edits`:''}</span>}
-            <span className="font-mono text-label-sm text-ink-primary tabular-nums">{reviewed} / {suggestions.length} reviewed</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {signals?.overall!=null && <span className="font-mono text-label-sm px-1.5 py-0.5 rounded-sm bg-yellow-container border border-border-ink text-on-yellow-container tabular-nums">Score {baseline.overall} → {signals.overall}</span>}
+            <span className="font-mono text-label-sm text-ink-primary tabular-nums">{suggestions.length?reviewed+' / '+suggestions.length+' reviewed':'No verified edits'}</span>
           </div>
         </div>
         <div className="w-full h-3 rounded-sm border border-border-ink bg-warm-bg overflow-hidden flex">
@@ -600,15 +628,16 @@ export function Improve({suggestions, resume, text, apply}) {
           <div className="h-full bg-light-grey transition-all" style={{width:(rejCount/(suggestions.length||1)*100)+'%'}}/>
         </div>
         {err && <p role="alert" className="font-body text-body-sm text-on-error-container bg-error-container border border-error rounded-sm px-gutter-sm py-1 w-fit">{err}</p>}
-        {!suggestions.length && <p className="bg-warm-bg border border-border-ink rounded-sm p-gutter-md font-body text-body-sm text-secondary-text">No edits passed the source and number checks.</p>}
+        {!suggestions.length && <p className="bg-warm-bg border border-border-ink rounded-sm p-gutter-md font-body text-body-sm text-secondary-text">No edits passed the source and number checks. <button disabled={busy} onClick={regenerate} className="desk-action">Regenerate Edits</button></p>}
       </div>
-      <div className="md:col-span-7 grid grid-cols-3 gap-gutter-sm">
+      <div className="md:col-span-7 grid sm:grid-cols-3 gap-gutter-sm">
         {[['Ownership',signals?.ownership,'bg-yellow-accent'],['Metrics',signals?.metrics,'bg-orange-accent'],['Clarity',signals?.clarity,'bg-success']].map(([label,val,bar])=>(
           <div key={label} className="border border-border-ink rounded-sm p-2 bg-warm-bg">
             <div className="flex items-center justify-between">
               <span className="font-label text-label-sm text-secondary-text">{label}</span>
-              <span className="font-mono text-label-sm text-ink-primary tabular-nums">{val!=null?val+'%':'—'}</span>
+              <span className="font-mono text-label-sm text-ink-primary tabular-nums">{val}%</span>
             </div>
+            <small className="font-mono">{val-baseline[label.toLowerCase()]>=0?'+':''}{val-baseline[label.toLowerCase()]} pts</small>
             <div className="w-full h-2 mt-1 rounded-sm border border-border-ink bg-white-panel overflow-hidden">
               <div className={'h-full transition-all duration-300 '+bar} style={{width:(val??0)+'%'}}/>
             </div>
@@ -616,14 +645,6 @@ export function Improve({suggestions, resume, text, apply}) {
         ))}
       </div>
     </section>
-    {/* Save confirmation banner */}
-    {saved && (
-      <div role="status" className="bg-success-container border-2 border-success rounded-md p-gutter-md flex items-center justify-between animate-slide-in">
-        <span className="flex items-center gap-gutter-sm"><IconCircleCheck size={20} aria-hidden="true" /><span className="font-body text-body-md text-on-success-container">Your updated resume has been saved.</span></span>
-        <span className="font-label text-label-sm text-on-success-container">v{resume.version+1} created</span>
-      </div>
-    )}
-
     {/* Live preview */}
     {previewOn && (
       <section className="bg-white-panel border-2 border-border-ink rounded-md offset-shadow p-gutter-lg flex flex-col gap-gutter-md animate-slide-in">
@@ -634,7 +655,7 @@ export function Improve({suggestions, resume, text, apply}) {
           </div>
           <span className="font-mono text-label-sm text-secondary-text">Updates as you accept or type metrics</span>
         </div>
-        <ResumeDoc text={previewText()} mark={t=>{
+        <ResumeDoc text={draft} mark={t=>{
           const line = t.replace(/\s+/g,' ').trim();
           if(line.length<10) return false;
           return acceptedIdx.some(i=>{
@@ -647,13 +668,24 @@ export function Improve({suggestions, resume, text, apply}) {
 
     {/* Suggestion cards */}
     <section className="flex flex-col gap-gutter-lg">
+      {suggestions.length>0&&<div className="sticky top-2 z-10 flex items-center justify-between px-3 gap-2 bg-white-panel border-2 rounded-md offset-shadow-sm">
+        <div className="flex items-center gap-2">
+          <AxisRadar axes={signals} compact/>
+          <div className="font-label text-label-sm" aria-live="polite">
+            <span className="block text-secondary-text">Draft score</span>
+            <span className="font-headline text-headline-md tabular-nums">{baseline.overall} → {signals.overall}</span>
+          </div>
+        </div>
+        <p className="hidden sm:block max-w-sm text-body-sm text-secondary-text">Estimate based on action verbs, concise wording, numbers, outcomes and standard sections.</p>
+        <button className="desk-action" onClick={()=>document.getElementById('review-toolbar')?.scrollIntoView({block:'start'})}>↑ Tools</button>
+      </div>}
       {suggestions.map((edit,i)=>{
         const state = choices[i];
         const st = starState(edit,cardMetrics(i));
         const focused = focusIdx===i;
         return (
           <article key={i} data-state={state} ref={el=>cardRefs.current[i]=el}
-            className={'suggestion-card bg-white-panel border-2 border-border-ink rounded-md offset-shadow p-gutter-lg flex flex-col gap-gutter-md transition-opacity ' + (state==='Reject'?'opacity-60':'') + (focused?' outline outline-2 outline-ink-primary outline-offset-2':'')}>
+            className={'suggestion-card scroll-mt-32 bg-white-panel border-2 border-border-ink rounded-md offset-shadow p-gutter-lg flex flex-col gap-gutter-md transition-opacity ' + (state==='Reject'?'opacity-60':'') + (focused?' outline outline-2 outline-ink-primary outline-offset-2':'')}>
             <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
               <div className="flex flex-wrap items-center gap-gutter-sm">
                 <span className="font-label text-label-sm uppercase text-secondary-text">Suggestion {String(i+1).padStart(2,'0')} · {edit.section}</span>
@@ -703,10 +735,10 @@ export function Improve({suggestions, resume, text, apply}) {
 
 // Live STAR cue detection — deterministic keyword signals, not a score.
 const STAR_CUES = {
-  S: /\b(when|while|during|at that time|faced|context|background|the situation|at my (previous |last )?(role|job|company)|team was|project was)\b/i,
+  S: /\b(in (?:19|20)\d{2}|at [a-z]+ during|when|while|during|at that time|faced|context|background|the situation|at my (previous |last )?(role|job|company)|team was|project was)\b/i,
   T: /\b(task|goal|objective|needed to|responsible for|challenge|problem to solve|asked to|aimed to|had to|my role was)\b/i,
   A: /\b(i|we)\s+(built|led|designed|implemented|created|wrote|deployed|fixed|reduced|improved|architected|migrated|launched|negotiated|presented|collaborated|debugged|tested|analy[sz]ed|refactored|owned|drove|shipped|automated|optimized|mentored|coached|documented|communicated|aligned|prioriti[sz]ed|resolved|delivered)\b/i,
-  R: /\b(result|outcome|impact|reduced|increased|improved|saved|cut|grew|delivered|achieved|\d+\s?%|\$\s?\d|\b\d+k\b|kpi|metric|faster|slower|before and after|ultimately)\b/i,
+  R: /\d+\s?%|\b(result|outcome|impact|reduced|increased|improved|saved|cut|grew|delivered|achieved|\d+\s?%|\$\s?\d|\b\d+k\b|kpi|metric|faster|slower|before and after|ultimately)\b/i,
 };
 
 const SIGNAL_CUES = {
@@ -724,32 +756,67 @@ function starHits(text){
   return Object.fromEntries(Object.entries(STAR_CUES).map(([k,re])=>[k,re.test(text)]));
 }
 
-export function Interview({questions, feedback}) {
-  const [index, select] = useState(0);
-  const [answers, setAnswers] = useState({});
-  const [reviews, setReviews] = useState({});
-  const [signals, setSignals] = useState({});
+function answerScore(answer){
+  const count=Object.values(starHits(answer)).filter(Boolean).length;
+  return count*20 + (/\d+\s?(?:%|ms|hours?|users?|x\b)/i.test(answer)?20:0);
+}
+
+function Scorecard({answers,questions,restart}){
+  const rows=questions.map((q,i)=>['Question '+(i+1),answerScore(answers[i]||'')]);
+  const score=Math.round(rows.reduce((sum,row)=>sum+row[1],0)/rows.length);
+  return <section className="bg-white-panel border-2 rounded-lg offset-shadow p-gutter-lg grid gap-5">
+    <h2 className="font-display text-display-md">Interview scorecard</h2>
+    <p className="font-mono text-display-lg bg-lavender-container rounded-md border-2 p-4">{score}/100</p>
+    <p>Practice estimate based on four STAR cues and a measured result. Each cue earns 20 points per answer.</p>
+    {rows.map(([label,value],i)=><div key={label} className="border-t pt-3">
+      <p className="font-headline">{label} · {questions[i].competency} · {value}/100</p>
+      <p className="text-body-sm">{questions[i].question}</p>
+      <p className="font-mono text-label-sm">{Object.entries(starHits(answers[i]||'')).map(([k,v])=>k+(v?' ✓':' ?')).join(' · ')}</p>
+    </div>)}
+    <div className="flex gap-3 flex-wrap">
+      <button className="desk-action" onClick={()=>exportScores('Defend your resume',score+'/100',rows)}>Download scorecard PNG</button>
+      <button className="desk-action" onClick={restart}>Practice again</button>
+    </div>
+    <p className="text-body-sm">The PNG includes scores only.</p>
+  </section>;
+}
+
+export function Interview({questions, feedback, savedWork, onWork, restart}) {
+  const [index, select] = useState(savedWork?.index||0);
+  const [answers, setAnswers] = useState(savedWork?.answers||{});
+  const [reviews, setReviews] = useState(savedWork?.reviews||{});
+  const [signals, setSignals] = useState(savedWork?.signals||{});
+  const feedbackPanel=useRef(null);
   const [asking,setAsking] = useState(false);
-  const [timerState, setTimerState] = useState({i:-1,on:false});
-  const [timer, setTimer] = useState({i:0,left:120});
+  const [pace,setPace]=useState(savedWork?.pace||120);
+  const [timerState, setTimerState] = useState(savedWork?.timerState||{i:index,on:true});
+  const [timer, setTimer] = useState(savedWork?.timer||{i:index,left:pace});
   const q = questions[index], answer = answers[index] || '', review = reviews[index];
   const cues = starHits(answer);
-  const metricCue = /\d/.test(answer);
+  const metricCue = /\d+\s?(?:%|ms|hours?|users?|x\b)/i.test(answer);
+  useEffect(()=>{
+    onWork({index,answers,reviews,signals,pace,timer,timerState});
+  },[index,answers,reviews,signals,pace,timer,timerState,onWork]);
+  useEffect(()=>{
+    if(review) feedbackPanel.current?.scrollIntoView({block:'start',behavior:'smooth'});
+  },[review]);
+
 
   // 2:00 pacing timer per question — toggleable, resets on navigation.
   const timerOn = timerState.i===index && timerState.on;
-  const timeLeft = timer.i===index ? timer.left : 120;
+  const timeLeft = timer.i===index ? timer.left : pace;
   useEffect(()=>{
-    if(!timerOn || review || asking) return;
-    const t = setInterval(()=>setTimer(s=>({i:index,left:Math.max(0,(s.i===index?s.left:120)-1)})),1000);
-    return ()=>clearInterval(t);
-  },[index,timerOn,review,asking]);
+    if(!timerOn || review || asking || !q || !timeLeft) return;
+    const t = setTimeout(()=>setTimer(s=>({i:index,left:Math.max(0,(s.i===index?s.left:pace)-1)})),1000);
+    return ()=>clearTimeout(t);
+  },[index,timerOn,review,asking,q,timeLeft,pace]);
   const mm = String(Math.floor(timeLeft/60)).padStart(2,'0');
   const ss = String(timeLeft%60).padStart(2,'0');
 
+  if(!q) return <Scorecard answers={answers} questions={questions} restart={restart}/>;
   const cueChips = [
     ['Situation', cues.S],
-    ['Action', cues.A],
+    ['Task',cues.T], ['Action', cues.A], ['Result',cues.R],
     ['Metric', metricCue],
   ];
 
@@ -783,13 +850,21 @@ export function Interview({questions, feedback}) {
                 title={hit?label+' cue detected':'No '+label+' cue detected yet'}>{label}{hit?' ✓':' ?'}</span>
             ))}
           </div>
-          <button type="button" onClick={()=>{ if(timerOn){setTimerState({i:index,on:false});} else {setTimer({i:index,left:120});setTimerState({i:index,on:true});} }}
-            className={'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-sm border font-mono text-label-sm tabular-nums ' + (timerOn?'bg-ink-primary text-white-panel border-border-ink':'bg-yellow-container border-border-ink text-on-yellow-container hover:bg-yellow-accent')}>
+          {index===0&&!review&&!answer&&<button type="button" className="underline font-label text-label-sm" aria-pressed={pace===100}
+            onClick={()=>{
+              const seconds=pace===120?100:120;
+              setPace(seconds);setTimer({i:index,left:seconds});setTimerState({i:index,on:true});
+            }}>{pace===100?'Use 2 min per answer':'5-minute challenge'}</button>}
+          <button type="button" disabled={!!review||asking} title={timerOn?'Pause timer':'Resume timer'} onClick={()=>{
+            if(!timeLeft) setTimer({i:index,left:pace});
+            setTimerState({i:index,on:!timerOn||!timeLeft});
+          }}
+            className={'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-sm border font-mono text-label-sm tabular-nums ' + (timerOn?'bg-ink-primary text-white-panel border-border-ink':'bg-light-grey border-border-ink text-ink-primary hover:bg-yellow-container')}>
             <IconTimer size={14} aria-hidden="true" />{mm}:{ss}
           </button>
         </div>
         <label htmlFor="answer-input" className="sr-only">Your interview answer</label>
-        <textarea id="answer-input" rows={6} maxLength={8000}
+        <textarea id="answer-input" rows={6} disabled={asking} maxLength={8000}
           placeholder="Take your time. Write your answer here..."
           className="w-full rounded-md border-2 border-border-ink bg-warm-bg p-gutter-md font-body text-body-md text-ink-primary placeholder:text-secondary-text focus:border-lavender-accent"
           value={answer} onChange={e=>{
@@ -806,16 +881,19 @@ export function Interview({questions, feedback}) {
             }}
             className="px-gutter-lg py-2.5 rounded-sm bg-ink-primary text-white-panel border border-border-ink offset-shadow-sm font-label text-label-lg hover:opacity-90 disabled:opacity-50">
             {asking?'Reviewing…':'Submit answer'}</button>
-          <button type="button" onClick={()=>select((index+1)%questions.length)}
-            className="inline-flex items-center gap-1 px-gutter-md py-2.5 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-lavender-container">
-            Next question<IconArrowRight size={16} aria-hidden="true" /></button>
+          <button type="button" disabled={!review||asking} onClick={()=>{
+              select(index+1);setTimerState({i:index+1,on:true});
+              window.scrollTo({top:0});
+            }}
+            className="inline-flex disabled:opacity-50 items-center gap-1 px-gutter-md py-2.5 rounded-sm bg-white-panel text-ink-primary border border-border-ink font-label text-label-sm hover:bg-lavender-container">
+            {index===questions.length-1?'View scorecard':'Next question'}<IconArrowRight size={16} aria-hidden="true" /></button>
         </div>
       </div>
     </section>
 
     {/* Feedback */}
     {review && (
-      <section className="bg-white-panel border-2 border-border-ink rounded-lg offset-shadow p-gutter-lg flex flex-col gap-gutter-md animate-slide-in" aria-live="polite">
+      <section ref={feedbackPanel} className="bg-white-panel border-2 border-border-ink rounded-lg offset-shadow p-gutter-lg flex flex-col gap-gutter-md animate-slide-in" aria-live="polite">
         <div className="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-sm">
           <h3 className="font-headline text-headline-md text-ink-primary">Here&apos;s how you did.</h3>
           <span className="px-2 py-0.5 rounded-sm bg-lavender-container text-on-lavender-container font-label text-label-sm uppercase">Feedback ready</span>
@@ -846,11 +924,11 @@ export function Interview({questions, feedback}) {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-md">
           <div className="bg-success-container border border-success rounded-md p-gutter-md">
             <span className="font-label text-label-sm uppercase text-on-success-container block">What worked</span>
-            <p className="font-body text-body-md text-ink-primary mt-1">{review.strengths.join(' ')}</p>
+            <ul className="list-disc pl-5 text-body-md">{review.strengths.map((point,i)=><li key={i}>{point}</li>)}</ul>
           </div>
           <div className="bg-yellow-container border border-border-ink rounded-md p-gutter-md">
             <span className="font-label text-label-sm uppercase text-on-yellow-container block">What could improve</span>
-            <p className="font-body text-body-md text-ink-primary mt-1">{review.gaps.join(' ')}</p>
+            <ul className="list-disc pl-5 text-body-md">{review.gaps.map((point,i)=><li key={i}>{point}</li>)}</ul>
           </div>
         </div>
         {review.grounded_evidence?.length>0 && (
@@ -859,9 +937,13 @@ export function Interview({questions, feedback}) {
             {review.grounded_evidence.map((s,i)=><blockquote key={i} className="font-mono text-body-sm text-ink-primary mt-1 border-l-4 border-lavender-accent pl-gutter-sm">&ldquo;{s}&rdquo;</blockquote>)}
           </div>
         )}
+        <div className="bg-warm-bg border rounded-sm p-4">
+          <h4 className="font-headline">Stronger answer example</h4>
+          <p>{review.stronger_answer||'When [context], I needed to [goal]. I [specific action], which led to [verified outcome].'}</p>
+        </div>
         {review.follow_up_question && (
           <div className="bg-lavender-container border border-lavender-accent rounded-md p-gutter-md">
-            <span className="font-label text-label-sm uppercase text-on-lavender-container block">Practical suggestions &amp; stronger framing</span>
+            <span className="font-label text-label-sm uppercase text-on-lavender-container block">Suggested follow-up</span>
             <p className="font-body text-body-md text-ink-primary mt-1">{review.follow_up_question}</p>
           </div>
         )}

@@ -49,6 +49,7 @@ STOP_WORDS = {
     "experience", "required", "preferred", "strong", "excellent", "good",
     "responsibilities", "requirements", "qualifications", "job", "role", "position",
     "looking", "candidate", "team", "company", "opportunity", "years", "plus",
+    "building", "build", "developing", "designing", "scalable", "services", "senior", "engineer",
     "skills", "ability", "degree", "computer", "science", "engineering",
 }
 
@@ -62,7 +63,7 @@ def extract_keywords(text: str) -> Set[str]:
     words = []
     for token in cleaned.split():
         token = token.strip(" \t\n\r.,!?:;\"'()[]{}")
-        if len(token) >= 2 and token not in STOP_WORDS and not token.isdigit():
+        if len(token) >= 2 and token not in STOP_WORDS and re.search(r"[a-z]", token):
             words.append(token)
     return set(words)
 
@@ -112,7 +113,7 @@ def match_keywords(resume_text: str, jd_text: str = None) -> Dict[str, Any]:
     matched = []
     missing = []
 
-    for kw in jd_keywords:
+    for kw in sorted(jd_keywords):
         if text_contains_keyword(resume_text, kw):
             matched.append(kw)
         else:

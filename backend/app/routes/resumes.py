@@ -108,6 +108,7 @@ def list_resumes(
 
         results.append({
             "id": r.id,
+            "isDefault": (user.privacySettings or {}).get("defaultResumeId") == r.id,
             "fileName": r.fileName,
             "version": r.version,
             "versionGroupId": r.versionGroupId,
@@ -175,6 +176,44 @@ def get_resume(
         ]
     }
 
+class RenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+def owned_resume(db, user, resume_id):
+    resume = db.query(Resume).filter_by(id=resume_id, userId=user.id).first()
+    if not resume:
+        raise HTTPException(404, "Resume not found.")
+    return resume
+
+
+@router.patch("/v1/resumes/{resume_id}")
+def rename_resume(resume_id: str, payload: RenameRequest, user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)):
+    resume = owned_resume(db, user, resume_id)
+    name = payload.name.strip()
+    if not name or any(c in "/\\" or not c.isprintable() for c in name):
+        raise HTTPException(400, "Use a filename without slashes or control characters.")
+    resume.fileName = resume.label = name
+    db.commit()
+    return {"id": resume.id, "fileName": name}
+
+
+@router.post("/v1/resumes/{resume_id}/duplicate", status_code=201)
+def duplicate_resume(resume_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    resume = owned_resume(db, user, resume_id)
+    return save_version(db, user, resume.rawText, filename="Copy of " + resume.fileName,
+                        parsed=resume.parsedJson)
+
+
+@router.post("/v1/resumes/{resume_id}/default")
+def default_resume(resume_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    resume = owned_resume(db, user, resume_id)
+    user.privacySettings = {**(user.privacySettings or {}), "defaultResumeId": resume.id}
+    db.commit()
+    return {"id": resume.id, "isDefault": True}
+
+
 @router.delete("/v1/resumes/{resume_id}")
 def delete_resume(
     resume_id: str,
@@ -185,6 +224,8 @@ def delete_resume(
     if not resume:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
 
+    if (user.privacySettings or {}).get("defaultResumeId") == resume.id:
+        user.privacySettings = {**user.privacySettings, "defaultResumeId": None}
     store().delete(resume.filePath)
     db.delete(resume)
     db.commit()
@@ -219,6 +260,7 @@ def get_resume_versions(
         )
         results.append({
             "id": v.id,
+            "isDefault": (user.privacySettings or {}).get("defaultResumeId") == v.id,
             "version": v.version,
             "versionGroupId": v.versionGroupId,
             "label": v.label,
@@ -312,7 +354,8 @@ def create_interview_questions(request: Request, response: Response, resume_id: 
             raise HTTPException(404, "Job description not found.")
         job = jd.rawText
     persona = payload.persona if payload.persona in ("staff", "manager", "recruiter") else None
-    return generate_questions(resume.rawText, job, persona)
+    result = generate_questions(resume.rawText, job, persona)
+    return {**result, "questions": result["questions"][:3], "count": 3}
 
 
 class InterviewFeedbackRequest(BaseModel):

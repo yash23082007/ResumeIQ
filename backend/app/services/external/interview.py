@@ -20,7 +20,7 @@ def generate_questions(resume_text, jd_text=None, persona=None):
             if not any(q.evidence in source for source in inputs.values()):
                 raise ValueError("Missing evidence")
 
-    task = ("Ask five distinct interview questions about competencies grounded in the resume and "
+    task = ("Ask exactly three distinct interview questions about competencies grounded in the resume and "
             "target job if supplied. For each, copy a short exact substring from either as evidence.")
     if lens:
         task += (" Frame every question as if asked by " + lens +
@@ -36,7 +36,10 @@ def generate_feedback(answer, question, competency, jd_text=None, resume_text=""
 
     data, meta = structured(InterviewFeedback,
         "Coach the candidate on their answer and ask one follow-up. Copy verbatim substrings "
-        "of the answer only as grounded_evidence, without added quote marks or commentary.",
+        "of the answer only as grounded_evidence. Use separate complete sentences for each "
+        "strength and gap. Provide a concise first-person stronger_answer using only facts "
+        "from the answer, with bracketed prompts for any missing evidence. Never put a "
+        "follow-up question in stronger_answer.",
         dict(answer=answer, question=question, competency=competency,
              job=jd_text or "", resume=resume_text[:12000]), check)
     return {**data, **meta}

@@ -26,7 +26,7 @@ export default function SignupPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
-  const [agreed, setAgreed] = useState(true);
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { login } = useContext(AuthContext);
@@ -144,14 +144,14 @@ export default function SignupPage() {
 
                 <div className="flex flex-col gap-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-label text-label-sm uppercase text-ink-primary">Password</span>
+                    <label htmlFor="signup-password" className="font-label text-label-sm uppercase text-ink-primary">Password</label>
                     <span className="font-mono text-label-sm text-secondary-text">
                       {password ? STRENGTH_LABELS[pwScore] : '8+ characters'}
                     </span>
                   </div>
                   <div className="relative">
                     <input
-                      type={showPw ? 'text' : 'password'}
+                      id="signup-password" type={showPw ? 'text' : 'password'}
                       autoComplete="new-password"
                       placeholder="Create a strong password"
                       value={password}
@@ -163,16 +163,16 @@ export default function SignupPage() {
                     </button>
                   </div>
                   {/* 4-segment strength meter */}
-                  <div className="grid grid-cols-4 gap-1 pt-1" role="meter" aria-valuenow={pwScore + 1} aria-valuemin={1} aria-valuemax={5} aria-label="Password strength">
+                  <div className="grid grid-cols-4 gap-1 pt-1" role="meter" aria-valuenow={pwScore} aria-valuemin={0} aria-valuemax={4} aria-label="Password strength">
                     {[0, 1, 2, 3].map((i) => (
-                      <div key={i} className={`h-1.5 rounded-sm border border-border-ink ${i <= pwScore ? STRENGTH_COLORS[pwScore] : 'bg-light-grey'}`} />
+                      <div key={i} className={`h-1.5 rounded-sm border border-border-ink ${i < pwScore ? STRENGTH_COLORS[pwScore] : 'bg-light-grey'}`} />
                     ))}
                   </div>
                 </div>
 
                 <label className="inline-flex items-start gap-gutter-xs cursor-pointer">
                   <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="mt-0.5 rounded-sm border-2 border-border-ink accent-ink-primary" />
-                  <span className="font-body text-body-sm text-secondary-text">Keep my uploaded resumes private to my workspace and agree to standard terms.</span>
+                  <span className="font-body text-body-sm text-secondary-text">I agree to the <Link className="underline" target="_blank" href="/terms">Terms</Link> and <Link className="underline" target="_blank" href="/privacy">Privacy policy</Link>.</span>
                 </label>
 
                 <button
@@ -185,7 +185,7 @@ export default function SignupPage() {
                 </button>
               </form>
 
-              <AccountOptions signup />
+              {agreed && <AccountOptions signup />}
               <p className="font-body text-body-sm text-secondary-text text-center pt-1">
                 Already have an account?{' '}
                 <Link href="/auth" className="font-label text-label-sm text-ink-primary underline hover:text-on-orange-container">Log in →</Link>
