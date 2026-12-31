@@ -27,6 +27,7 @@ const download=async name=>{
 };
 try {
   await page.goto(origin);
+  await button('Sign in').waitFor({timeout:60000});
   await click(/Tailor to a job/);
   await page.locator('#jd-input').fill(jd);
   await click('Use sample resume');
@@ -65,6 +66,7 @@ try {
         local.on('pageerror',e=>errors.push(e.message));
         local.on('request',r=>{if(r.method()==='POST')posts.push(r.url())});
         await local.goto(origin);
+        await local.getByRole('button',{name:'Sign in',exact:true}).waitFor({timeout:60000});
         await local.locator('input[type=file]').setInputFiles({name:'personal.pdf',mimeType:'application/pdf',buffer:bytes});
         await local.getByText(/Private PDF/).waitFor();
         await local.getByRole('button',{name:'Continue to selected workflow'}).click();
