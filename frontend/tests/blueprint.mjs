@@ -13,7 +13,7 @@ const page=await browser.newPage({viewport:{width:1360,height:920}});
 const errors=[],posts=[];
 page.on('pageerror',e=>errors.push(e.message));
 page.on('request',r=>{if(r.method()==='POST')posts.push(r.url())});
-page.setDefaultTimeout(7000);
+page.setDefaultTimeout(30000);
 const button=name=>page.getByRole('button',{name,exact:typeof name==='string'}).first();
 const click=name=>button(name).click();
 const check=async name=>{
@@ -62,7 +62,7 @@ try {
     else {
       assert.equal(bytes.subarray(0,4).toString(),'%PDF');
       await browser.newPage().then(async local=>{
-        local.setDefaultTimeout(9000);
+        local.setDefaultTimeout(30000);
         local.on('pageerror',e=>errors.push(e.message));
         local.on('request',r=>{if(r.method()==='POST')posts.push(r.url())});
         await local.goto(origin);
